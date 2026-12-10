@@ -75,10 +75,16 @@ pub struct SearchResult {
     pub chapter: i32,
     pub verse: i32,
     pub text: String,
-    pub highlight: Option<String>, 
+    pub highlight: Option<String>,
 }
 
-use std::sync::Arc;
+/// Logs the real error server-side and returns a generic 500, so database and
+/// internal details are never exposed to clients.
+fn internal_error(context: &str, e: impl std::fmt::Display) -> (StatusCode, &'static str) {
+    eprintln!("{context}: {e}");
+    (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
+}
+
 
 #[tokio::main]
 async fn main() {
@@ -122,7 +128,7 @@ async fn main() {
 }
 
 // 4. The highly optimized cache handler
-pub async fn compare_verses(
+async fn compare_verses(
     State(state): State<AppState>,
     Query(query_params): Query<CompareQuery>,
 ) -> impl IntoResponse {
@@ -167,11 +173,7 @@ pub async fn compare_verses(
     // Handle potential database errors gracefully
     let verses = match query_result {
         Ok(v) => v,
-        Err(e) => return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            [(header::CONTENT_TYPE, "text/plain")],
-            format!("Database error: {}", e),
-        ).into_response(),
+        Err(e) => return internal_error("Database error in compare_verses", e).into_response(),
     };
 
     let mut diffed_verses = Vec::new();
@@ -214,11 +216,7 @@ pub async fn compare_verses(
 
     let json_string = match serde_json::to_string(&diffed_verses) {
         Ok(s) => s,
-        Err(e) => return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            [(header::CONTENT_TYPE, "text/plain")],
-            format!("Serialization error: {}", e),
-        ).into_response(),
+        Err(e) => return internal_error("Serialization error in compare_verses", e).into_response(),
     };
 
     // STORE IN CACHE
@@ -233,33 +231,33 @@ pub async fn compare_verses(
 }
 
 // 5. Update the state extractors for the remaining routes
-pub async fn get_translations(
+async fn get_translations(
     State(state): State<AppState>,
-) -> Result<Json<Vec<TranslationResponse>>, (StatusCode, String)> {
+) -> Result<Json<Vec<TranslationResponse>>, (StatusCode, &'static str)> {
     let translations = sqlx::query_as::<_, TranslationResponse>(
         "SELECT code, name FROM translations ORDER BY name ASC"
     )
     .fetch_all(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)))?;
+    .map_err(|e| internal_error("Database error in get_translations", e))?;
 
     Ok(Json(translations))
 }
 
-pub async fn get_books(
+async fn get_books(
     State(state): State<AppState>,
-) -> Result<Json<Vec<BookInfo>>, (StatusCode, String)> {
+) -> Result<Json<Vec<BookInfo>>, (StatusCode, &'static str)> {
     let books = sqlx::query_as::<_, BookInfo>(
         "SELECT book, COALESCE(MAX(chapter), 1)::INT AS chapter_count FROM verses GROUP BY book"
     )
     .fetch_all(&state.db)
     .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)))?;
+    .map_err(|e| internal_error("Database error in get_books", e))?;
 
     Ok(Json(books))
 }
 
-pub async fn search_verses(
+async fn search_verses(
     State(state): State<AppState>, // Your Axum state containing the SQLx PgPool
     Query(params): Query<SearchQuery>,
 ) -> impl IntoResponse {
