@@ -123,7 +123,7 @@ async fn main() {
         .with_state(state); // Pass the combined state here
 
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
-    println!("Server running! Try fetching: {addr}/api/compare?book=Genesis&chapter=1&t1=eng-kjv&t2=eng-web");
+    println!("Server running! Try fetching: {addr}/api/compare?book=Gen&chapter=1&t1=kjv&t2=web");
     axum::serve(listener, app).await.unwrap();
 }
 

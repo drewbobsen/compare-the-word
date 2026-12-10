@@ -1,5 +1,6 @@
 import { MetadataRoute } from 'next';
 import { fetchJson } from './api';
+import { DEFAULT_CHAPTER, DEFAULT_T1, DEFAULT_T2 } from './defaults';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     books.forEach((book: {book: string})=> {
         routes.push({
-            url: `https://comparetheword.app/?book=${book.book}&amp;chapter=1&amp;t1=kjv&amp;t2=web`,
+            url: `https://comparetheword.app/?book=${book.book}&amp;chapter=${DEFAULT_CHAPTER}&amp;t1=${DEFAULT_T1}&amp;t2=${DEFAULT_T2}`,
             lastModified: new Date(),
             changeFrequency: 'monthly',
             priority: 0.8,

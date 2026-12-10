@@ -4,6 +4,7 @@ import { Metadata } from 'next';
 import SearchOverlay from './SearchOverlay';
 import VerseAnchor from './VerseAnchor';
 import { fetchJson } from './api';
+import { DEFAULT_BOOK, DEFAULT_CHAPTER, DEFAULT_T1, DEFAULT_T2 } from './defaults';
 // 1. UPDATED Interfaces for the Diff Engine
 export interface DiffToken {
   text: string;
@@ -151,10 +152,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const params = await searchParams;
 
-  const bookCode = (params.book as string) || "Gen";
-  const chapter = Number(params.chapter) || 1;
-  const t1 = ((params.t1 as string) || "kjv").toUpperCase();
-  const t2 = ((params.t2 as string) || "web").toUpperCase();
+  const bookCode = (params.book as string) || DEFAULT_BOOK;
+  const chapter = Number(params.chapter) || DEFAULT_CHAPTER;
+  const t1 = ((params.t1 as string) || DEFAULT_T1).toUpperCase();
+  const t2 = ((params.t2 as string) || DEFAULT_T2).toUpperCase();
 
   const bookName = BOOK_MAP[bookCode] || "Genesis";
   const canonicalUrl = `https://comparetheword.app/?book=${bookCode}&chapter=${chapter}&t1=${t1.toLowerCase()}&t2=${t2.toLowerCase()}`;
@@ -183,10 +184,10 @@ export default async function ComparePage({
 }) {
   const params = await searchParams;
 
-  const book = (params.book as string) || "Gen";
-  const chapter = Number(params.chapter) || 1;
-  const t1 = (params.t1 as string) || "";
-  const t2 = (params.t2 as string) || "";
+  const book = (params.book as string) || DEFAULT_BOOK;
+  const chapter = Number(params.chapter) || DEFAULT_CHAPTER;
+  const currentT1 = (params.t1 as string) || DEFAULT_T1;
+  const currentT2 = (params.t2 as string) || DEFAULT_T2;
 
   const [rawBooks, translations] = await Promise.all([
     fetchJson<BookInfo[]>('/api/books', { cache: 'force-cache' }),
@@ -211,9 +212,6 @@ export default async function ComparePage({
   const sortedBooks = rawBooks.sort((a, b) => {
     return CANONICAL_ORDER.indexOf(a.book) - CANONICAL_ORDER.indexOf(b.book);
   });
-
-  const currentT1 = t1 || (translations.length >= 2 ? translations[0].code : "");
-  const currentT2 = t2 || (translations.length >= 2 ? translations[1].code : "");
 
   // Update verse array to expect the new Diff objects
   let verses: VerseDiffResponse[] = [];
