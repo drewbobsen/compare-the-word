@@ -21,8 +21,14 @@ WORKDIR /app
 # Install basic SSL libraries your API might need to make outgoing requests
 RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
 
+# Run as an unprivileged user, not root.
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+
 # Copy ONLY the compiled binary from Stage 1. Leave the source code and compiler behind!
+# It stays owned by root, so the app user can run it but not modify it.
 COPY --from=builder /app/target/release/bible_api .
+
+USER app
 
 # Run the binary
 CMD ["./bible_api"]

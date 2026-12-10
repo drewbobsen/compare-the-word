@@ -29,5 +29,10 @@ ENV NODE_ENV=production
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 
+# Run as the image's unprivileged `node` user, not root. App files stay
+# root-owned (read-only for node); only Next.js's cache directory is writable.
+RUN mkdir -p .next/cache && chown node:node .next/cache
+USER node
+
 # Run the lightweight Node server instead of the heavy 'npm run start'
 CMD ["node", "server.js"]
