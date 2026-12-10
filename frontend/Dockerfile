@@ -1,7 +1,7 @@
 # ==========================================
 # STAGE 1: Base (Used for Dev)
 # ==========================================
-FROM node:20-alpine AS base
+FROM node:24-alpine AS base
 WORKDIR /app
 # Install all dependencies (including devDependencies)
 COPY package.json package-lock.json ./
@@ -19,7 +19,7 @@ RUN npm run build
 # ==========================================
 # STAGE 3: The Production Runner
 # ==========================================
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
