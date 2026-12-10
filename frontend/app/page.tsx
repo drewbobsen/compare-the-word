@@ -124,6 +124,12 @@ const BOOK_MAP: Record<string, string> = {
 
 const CANONICAL_ORDER = Object.keys(BOOK_MAP);
 
+// Position of a book in Bible order. Books missing from BOOK_MAP go after all known books.
+const canonicalRank = (book: string) => {
+  const index = CANONICAL_ORDER.indexOf(book);
+  return index === -1 ? CANONICAL_ORDER.length : index;
+};
+
 // NEW: Helper function to render the diff tokens
 const renderTokens = (tokens: DiffToken[]) => {
   // Fallback if a verse is entirely missing from a translation
@@ -209,9 +215,7 @@ export default async function ComparePage({
     );
   }
 
-  const sortedBooks = rawBooks.sort((a, b) => {
-    return CANONICAL_ORDER.indexOf(a.book) - CANONICAL_ORDER.indexOf(b.book);
-  });
+  const sortedBooks = rawBooks.sort((a, b) => canonicalRank(a.book) - canonicalRank(b.book));
 
   // Update verse array to expect the new Diff objects
   let verses: VerseDiffResponse[] = [];
