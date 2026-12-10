@@ -47,3 +47,5 @@ next-env.d.ts
 
 */*certs
 *.sql
+# ...except database init scripts, which belong in the repo
+!db/init/*.sql

@@ -80,3 +80,11 @@ Database init scripts only run on a brand-new database. If yours was created bef
    ```
 4. Check that the site still loads chapters and search, and that `docker logs bible_api` shows no permission errors.
 
+## Adding Search to an Existing Database
+Search needs the `search_vector` column and index from `db/init/zz-search-index.sql`. Fresh databases get them automatically; on an existing one, run it by hand (safe to run more than once). It blocks chapter pages for up to a few minutes on ~1M verses, so pick a quiet time:
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d db
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/zz-search-index.sql'
+```
+(`up -d db` is only needed the first time, so the container picks up the newly mounted script.)
+
