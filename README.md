@@ -32,11 +32,11 @@ This project utilizes a Continuous Integration/Continuous Deployment (CI/CD) pip
 ```bash
 POSTGRES_USER=bible_api             # database superuser (setup only)
 POSTGRES_PASSWORD=<strong password>
-POSTGRES_DB=bible
+POSTGRES_DB=comparetheword
 API_DB_PASSWORD=<another strong password>
 # The API connects as the read-only role created by db/init/zz-api-readonly-role.sh,
 # never as the superuser. URL-encode the password if it contains characters like @ : / ? #
-DATABASE_URL=postgres://bible_reader:<API_DB_PASSWORD>@db:5432/bible
+DATABASE_URL=postgres://bible_reader:<API_DB_PASSWORD>@db:5432/<POSTGRES_DB>
 INTERNAL_API_URL=http://api:8080
 ```
 
@@ -74,7 +74,7 @@ Database init scripts only run on a brand-new database. If yours was created bef
    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d db
    docker compose -f docker-compose.yml -f docker-compose.prod.yml exec db bash /docker-entrypoint-initdb.d/zz-api-readonly-role.sh
    ```
-3. Change `DATABASE_URL` in `.env` to `postgres://bible_reader:<API_DB_PASSWORD>@db:5432/bible` and restart the API:
+3. Change `DATABASE_URL` in `.env` to `postgres://bible_reader:<API_DB_PASSWORD>@db:5432/<POSTGRES_DB>` (your database name, from `POSTGRES_DB`) and restart the API:
    ```bash
    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d api
    ```
