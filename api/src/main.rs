@@ -78,6 +78,35 @@ pub struct SearchResult {
     pub highlight: Option<String>,
 }
 
+/// Word-level diff of two verse texts, returned as display tokens for each side.
+/// Whitespace-only tokens are never marked as different, so only changed words
+/// get highlighted.
+fn diff_words(text_1: &str, text_2: &str) -> (Vec<DiffToken>, Vec<DiffToken>) {
+    let diff = TextDiff::from_words(text_1, text_2);
+
+    let mut text_1_tokens = Vec::new();
+    let mut text_2_tokens = Vec::new();
+
+    for change in diff.iter_all_changes() {
+        let value = change.value();
+        let token = DiffToken {
+            text: value.to_string(),
+            has_diff: change.tag() != ChangeTag::Equal && !value.trim().is_empty(),
+        };
+
+        match change.tag() {
+            ChangeTag::Equal => {
+                text_1_tokens.push(token.clone());
+                text_2_tokens.push(token);
+            }
+            ChangeTag::Delete => text_1_tokens.push(token),
+            ChangeTag::Insert => text_2_tokens.push(token),
+        }
+    }
+
+    (text_1_tokens, text_2_tokens)
+}
+
 /// Logs the real error server-side and returns a generic 500, so database and
 /// internal details are never exposed to clients.
 fn internal_error(context: &str, e: impl std::fmt::Display) -> (StatusCode, &'static str) {
@@ -182,30 +211,7 @@ async fn compare_verses(
         let t1_raw = v.text_1.as_deref().unwrap_or("");
         let t2_raw = v.text_2.as_deref().unwrap_or("");
 
-        let diff = TextDiff::from_words(t1_raw, t2_raw);
-
-        let mut text_1_tokens = Vec::new();
-        let mut text_2_tokens = Vec::new();
-
-        for change in diff.iter_all_changes(){
-            let token = DiffToken{
-                text: change.value().to_string(),
-                has_diff: change.tag() != ChangeTag::Equal,
-            };
-
-            match change.tag() {
-                ChangeTag::Equal => {
-                    text_1_tokens.push(token.clone());
-                    text_2_tokens.push(token);
-                }
-                ChangeTag::Delete => {
-                    text_1_tokens.push(token);
-                }
-                ChangeTag::Insert => {
-                    text_2_tokens.push(token);
-                }
-            }
-        }
+        let (text_1_tokens, text_2_tokens) = diff_words(t1_raw, t2_raw);
 
         diffed_verses.push(VerseDiffResponse {
             verse: v.verse,
@@ -302,5 +308,51 @@ async fn search_verses(
             eprintln!("Database search error: {}", e);
             (StatusCode::INTERNAL_SERVER_ERROR, "Failed to execute search").into_response()
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn joined(tokens: &[DiffToken]) -> String {
+        tokens.iter().map(|t| t.text.as_str()).collect()
+    }
+
+    fn changed(tokens: &[DiffToken]) -> Vec<&str> {
+        tokens.iter().filter(|t| t.has_diff).map(|t| t.text.as_str()).collect()
+    }
+
+    #[test]
+    fn whitespace_is_never_marked_as_a_difference() {
+        let (a, b) = ("He went", "He quickly went away");
+        // Make sure this example really has whitespace inside a changed region,
+        // otherwise the assertion below would pass trivially.
+        assert!(TextDiff::from_words(a, b)
+            .iter_all_changes()
+            .any(|c| c.tag() != ChangeTag::Equal && c.value().trim().is_empty()));
+
+        let (t1, t2) = diff_words(a, b);
+        assert!(t1.iter().chain(&t2).all(|t| !(t.has_diff && t.text.trim().is_empty())));
+    }
+
+    #[test]
+    fn changed_words_are_marked_on_each_side() {
+        let (t1, t2) = diff_words("And God said", "Then God spoke");
+        assert_eq!(changed(&t1), vec!["And", "said"]);
+        assert_eq!(changed(&t2), vec!["Then", "spoke"]);
+    }
+
+    #[test]
+    fn tokens_rebuild_the_original_text() {
+        let (a, b) = ("Let there be  light.", "Let there be light!");
+        let (t1, t2) = diff_words(a, b);
+        assert_eq!(joined(&t1), a);
+        assert_eq!(joined(&t2), b);
+    }
+
+    #[test]
+    fn identical_verses_have_no_differences() {
+        let (t1, t2) = diff_words("Jesus wept.", "Jesus wept.");
+        assert!(changed(&t1).is_empty() && changed(&t2).is_empty());
     }
 }
