@@ -291,7 +291,7 @@ export default async function ComparePage({
               href="https://drewbobsen.com"
               target="_blank"
               rel="noopener noreferrer"
-              className="hover:text-zinc-300 decoration-zinc-700 underline underline-offset-4 transition-colors duraiton-200"
+              className="hover:text-zinc-300 decoration-zinc-700 underline underline-offset-4 transition-colors duration-200"
             >
               Maintained by DrewBobsen
             </a>
