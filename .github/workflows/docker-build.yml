@@ -1,9 +1,9 @@
 name: Build and Push Production Images
 
-# Trigger this workflow whenever code is pushed to the main branch
+# Trigger this workflow only when code is pushed to the releases branch
 on:
   push:
-    branches: ['main']
+    branches: ['releases']
 
 # Define environment variables to keep the code clean
 env:

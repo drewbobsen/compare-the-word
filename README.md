@@ -18,7 +18,7 @@ Engineered for extreme performance and low resource consumption, the application
 
 This project utilizes a Continuous Integration/Continuous Deployment (CI/CD) pipeline via GitHub Actions. 
 
-1. Code pushed to the `main` branch triggers parallel builds of the Next.js and Rust environments.
+1. Code pushed to the `releases` branch triggers parallel builds of the Next.js and Rust environments.
 2. Optimized Docker images are pushed to the GitHub Container Registry (`ghcr.io`).
 3. The production server pulls the lightweight pre-built images, ensuring zero compilation overhead or memory spikes on the host machine.
 
