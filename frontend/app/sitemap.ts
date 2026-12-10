@@ -19,6 +19,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     books.forEach((book: {book: string})=> {
         routes.push({
+            // Next.js puts `url` into <loc> without XML-escaping it, so the `&`s
+            // must be written as `&amp;` here. A plain `&` makes the sitemap invalid XML.
             url: `https://comparetheword.app/?book=${book.book}&amp;chapter=${DEFAULT_CHAPTER}&amp;t1=${DEFAULT_T1}&amp;t2=${DEFAULT_T2}`,
             lastModified: new Date(),
             changeFrequency: 'monthly',
