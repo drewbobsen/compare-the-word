@@ -38,6 +38,3 @@ services:
         condition: service_started
     ports:
       - 3000:3000
-
-volumes:
-  pgdata:
