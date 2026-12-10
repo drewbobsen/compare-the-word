@@ -1,12 +1,11 @@
 import { MetadataRoute } from 'next';
+import { fetchJson } from './api';
 
 export const dynamic = 'force-dynamic';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-    const API_URL = process.env.INTERNAL_API_URL || "http://api:8080";
-
-    const res  = await fetch(`${API_URL}/api/books`, { cache: 'force-cache'});
-    const books = await res.json();
+    // If the API is unavailable, fall back to a sitemap with just the homepage.
+    const books = (await fetchJson<{ book: string }[]>('/api/books', { cache: 'force-cache' })) ?? [];
 
     const routes: MetadataRoute.Sitemap = [
         {

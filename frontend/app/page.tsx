@@ -3,6 +3,7 @@ import ControlBar from './ControlBar';
 import { Metadata } from 'next';
 import SearchOverlay from './SearchOverlay';
 import VerseAnchor from './VerseAnchor';
+import { fetchJson } from './api';
 // 1. UPDATED Interfaces for the Diff Engine
 export interface DiffToken {
   text: string;
@@ -187,17 +188,27 @@ export default async function ComparePage({
   const t1 = (params.t1 as string) || "";
   const t2 = (params.t2 as string) || "";
 
-  const API_URL = process.env.INTERNAL_API_URL || "http://api:8080";
-
-  const [booksRes, transRes] = await Promise.all([
-    fetch(`${API_URL}/api/books`, { cache: 'force-cache' }),
-    fetch(`${API_URL}/api/translations`, { cache: 'force-cache' })
+  const [rawBooks, translations] = await Promise.all([
+    fetchJson<BookInfo[]>('/api/books', { cache: 'force-cache' }),
+    fetchJson<TranslationInfo[]>('/api/translations', { cache: 'force-cache' }),
   ]);
-  
-  const rawBooks = await booksRes.json();
-  const translations = await transRes.json();
 
-  const sortedBooks = rawBooks.sort((a: any, b: any) => {
+  if (!rawBooks || !translations) {
+    return (
+      <div className="flex flex-col items-center justify-center h-screen gap-4 bg-zinc-950 text-zinc-300 font-sans p-8 text-center">
+        <h1 className="font-bold text-lg tracking-tight text-zinc-100">COMPARETHEWORD</h1>
+        <p className="text-zinc-400">The service is temporarily unavailable. Please try again in a moment.</p>
+        <a
+          href=""
+          className="text-sm text-zinc-500 hover:text-zinc-300 decoration-zinc-700 underline underline-offset-4 transition-colors duration-200"
+        >
+          Try again
+        </a>
+      </div>
+    );
+  }
+
+  const sortedBooks = rawBooks.sort((a, b) => {
     return CANONICAL_ORDER.indexOf(a.book) - CANONICAL_ORDER.indexOf(b.book);
   });
 
@@ -206,15 +217,18 @@ export default async function ComparePage({
 
   // Update verse array to expect the new Diff objects
   let verses: VerseDiffResponse[] = [];
+  let versesFailed = false;
   if (currentT1 && currentT2) {
-    const url = `${API_URL}/api/compare?book=${encodeURIComponent(book)}&chapter=${chapter}&t1=${currentT1}&t2=${currentT2}`;
-    const versesRes = await fetch(url, { cache: 'no-store' }); 
-    if (versesRes.ok) {
-      verses = await versesRes.json();
+    const path = `/api/compare?book=${encodeURIComponent(book)}&chapter=${chapter}&t1=${encodeURIComponent(currentT1)}&t2=${encodeURIComponent(currentT2)}`;
+    const result = await fetchJson<VerseDiffResponse[]>(path, { cache: 'no-store' });
+    if (result) {
+      verses = result;
+    } else {
+      versesFailed = true;
     }
   }
 
-  const currentBookData = sortedBooks.find((b: any) => b.book === book);
+  const currentBookData = sortedBooks.find((b) => b.book === book);
   const chapterCount = currentBookData ? currentBookData.chapter_count : 1;
 
   return (
@@ -238,7 +252,9 @@ export default async function ComparePage({
           <VerseAnchor />
         </Suspense>
         <div className="max-w-6xl mx-auto overflow-x-auto pb-4">
-          {verses.length === 0 ? (
+          {versesFailed ? (
+            <div className="text-zinc-500 mt-8">This chapter couldn&apos;t be loaded right now. Please try again in a moment.</div>
+          ) : verses.length === 0 ? (
             <div className="text-zinc-500 mt-8">No verses found.</div>
           ) : (
             <div className="min-w-[600px] lg:min-w-0 grid grid-cols-2 gap-x-8 lg:gap-x-12 gap-y-4">
