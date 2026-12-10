@@ -4,7 +4,7 @@ import { Metadata } from 'next';
 import SearchOverlay from './SearchOverlay';
 import VerseAnchor from './VerseAnchor';
 import { fetchJson } from './api';
-import { DEFAULT_BOOK, DEFAULT_CHAPTER, DEFAULT_T1, DEFAULT_T2 } from './defaults';
+import { DEFAULT_BOOK, DEFAULT_CHAPTER, defaultTranslations } from './defaults';
 // 1. UPDATED Interfaces for the Diff Engine
 export interface DiffToken {
   text: string;
@@ -164,10 +164,14 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const params = await searchParams;
 
+  // Same cached request as the page's, so metadata and page pick the same defaults.
+  const translations = await fetchJson<TranslationInfo[]>('/api/translations', { cache: 'force-cache' });
+  const [defaultT1, defaultT2] = defaultTranslations(translations?.map((t) => t.code));
+
   const bookCode = (params.book as string) || DEFAULT_BOOK;
   const chapter = Number(params.chapter) || DEFAULT_CHAPTER;
-  const t1 = ((params.t1 as string) || DEFAULT_T1).toUpperCase();
-  const t2 = ((params.t2 as string) || DEFAULT_T2).toUpperCase();
+  const t1 = ((params.t1 as string) || defaultT1).toUpperCase();
+  const t2 = ((params.t2 as string) || defaultT2).toUpperCase();
 
   const bookName = BOOK_MAP[bookCode] || "Genesis";
   const canonicalUrl = `https://comparetheword.app/?book=${bookCode}&chapter=${chapter}&t1=${t1.toLowerCase()}&t2=${t2.toLowerCase()}`;
@@ -198,8 +202,6 @@ export default async function ComparePage({
 
   const book = (params.book as string) || DEFAULT_BOOK;
   const chapter = Number(params.chapter) || DEFAULT_CHAPTER;
-  const currentT1 = (params.t1 as string) || DEFAULT_T1;
-  const currentT2 = (params.t2 as string) || DEFAULT_T2;
 
   const [rawBooks, translations] = await Promise.all([
     fetchJson<BookInfo[]>('/api/books', { cache: 'force-cache' }),
@@ -222,6 +224,10 @@ export default async function ComparePage({
   }
 
   const sortedBooks = rawBooks.sort((a, b) => canonicalRank(a.book) - canonicalRank(b.book));
+
+  const [defaultT1, defaultT2] = defaultTranslations(translations.map((t) => t.code));
+  const currentT1 = (params.t1 as string) || defaultT1;
+  const currentT2 = (params.t2 as string) || defaultT2;
 
   // Update verse array to expect the new Diff objects
   let verses: VerseDiffResponse[] = [];
