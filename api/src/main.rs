@@ -220,7 +220,11 @@ async fn compare_verses(
     };
 
     // STORE IN CACHE
-    state.cache.insert(cache_key, json_string.clone()).await;
+    // Only cache real chapters. An empty result means an invalid book, chapter
+    // or translation, and caching those would let junk requests evict real entries.
+    if !diffed_verses.is_empty() {
+        state.cache.insert(cache_key, json_string.clone()).await;
+    }
 
     // RETURN TO CLIENT
     (
