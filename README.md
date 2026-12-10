@@ -34,23 +34,23 @@ docker login ghcr.io -u <your-github-username>
 ```
 
 **2. Boot the Database:**
-Start the database first and allow it to complete it's startup. It will use the seed.sql file to fill the database.
+Start the database first and allow it to complete its startup. It will use the seed.sql file to fill the database.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d db
 ```
 
-**3. Book the Application:**
-Once the database is up and running, start the fronend, API and Reverse Proxy.
+**3. Boot the Application:**
+Once the database is up and running, start the frontend, API and Reverse Proxy.
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 ## Updating the Application
-To deply new code without downtime:
+To deploy new code without downtime:
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 
-docker compse -f docker-compose.yml -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
 
