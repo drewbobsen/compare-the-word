@@ -36,5 +36,6 @@ services:
     depends_on:
       api:
         condition: service_started
-    ports:
-      - 3000:3000
+    # No `ports:` here: this file is shared with production, where nginx-proxy
+    # reaches the frontend over the Docker network. Dev publishes 3000 in
+    # docker-compose.override.yml.
