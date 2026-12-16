@@ -78,6 +78,16 @@ pub struct SearchResult {
     pub highlight: Option<String>,
 }
 
+/// Adds security headers to every API response. The frontend sets its own headers
+/// on pages, but Next.js passes proxied /api/* responses through unchanged.
+async fn add_security_headers(mut response: axum::response::Response) -> axum::response::Response {
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
 /// Word-level diff of two verse texts, returned as display tokens for each side.
 /// Whitespace-only tokens are never marked as different, so only changed words
 /// get highlighted.
@@ -149,6 +159,7 @@ async fn main() {
         .route("/api/translations", get(get_translations))
         .route("/api/books", get(get_books))
         .route("/api/search", get(search_verses))
+        .layer(axum::middleware::map_response(add_security_headers))
         .with_state(state); // Pass the combined state here
 
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
@@ -354,5 +365,37 @@ mod tests {
     fn identical_verses_have_no_differences() {
         let (t1, t2) = diff_words("Jesus wept.", "Jesus wept.");
         assert!(changed(&t1).is_empty() && changed(&t2).is_empty());
+    }
+
+    /// Serves `app` on a random local port and returns the raw response to `GET path`.
+    async fn raw_get(app: Router, path: &str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!("GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        response.to_lowercase()
+    }
+
+    #[tokio::test]
+    async fn responses_get_nosniff_header() {
+        let app = Router::new()
+            .route("/ok", get(|| async { Json(vec![1, 2, 3]) }))
+            .route("/err", get(|| async { internal_error("test", "boom").into_response() }))
+            .layer(axum::middleware::map_response(add_security_headers));
+
+        for path in ["/ok", "/err", "/missing"] {
+            let response = raw_get(app.clone(), path).await;
+            assert!(
+                response.contains("x-content-type-options: nosniff"),
+                "{path} is missing nosniff:\n{response}"
+            );
+        }
     }
 }
