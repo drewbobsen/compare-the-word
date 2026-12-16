@@ -37,7 +37,12 @@ API_DB_PASSWORD=<another strong password>
 # The API connects as the read-only role created by db/init/zz-api-readonly-role.sh,
 # never as the superuser. URL-encode the password if it contains characters like @ : / ? #
 DATABASE_URL=postgres://bible_reader:<API_DB_PASSWORD>@db:5432/<POSTGRES_DB>
+# Production only: the docker group's ID on the server, so the socket proxy can
+# reach the Docker socket. Get it with: getent group docker | cut -d: -f3
+DOCKER_GID=<number>
 ```
+
+In production, nginx-proxy and acme-companion don't mount the Docker socket. They go through `socket-proxy` (wollomatic/socket-proxy), which only allows the Docker API calls listed in their `socket-proxy.allow.*` labels in `docker-compose.prod.yml`: read-only for nginx-proxy, plus exec into `bible_nginx` (to reload it after certificate renewals) for acme-companion. Blocked calls appear in `docker logs bible_socket_proxy` as `blocked request`.
 
 **1. Authenticate with GHCR:**
 ```bash

@@ -1,6 +1,41 @@
 # docker-compose.prod.yml
 # docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+# Docker API calls nginx-proxy and acme-companion need to read container info
+# (measured with socket-proxy's debug log). Optional /v1.xx prefix and query string.
+x-docker-read: &docker-read '(/v1\.[0-9]+)?/(_ping|version|info|networks|events|containers/json|containers/[a-zA-Z0-9_.-]+/json)(\?.*)?'
+x-docker-ping: &docker-ping '(/v1\.[0-9]+)?/_ping'
+
 services:
+  # Filters Docker API access so no container mounts the Docker socket directly
+  # (#19). Clients are allowed per container via `socket-proxy.allow.*` labels;
+  # everything else is refused.
+  socket-proxy:
+    image: wollomatic/socket-proxy:1.14.0
+    container_name: bible_socket_proxy
+    restart: always
+    command:
+      - '-listenip=0.0.0.0'
+      - '-proxycontainername=bible_socket_proxy'
+      - '-allowhealthcheck'
+      - '-watchdoginterval=30'
+      - '-stoponwatchdog'
+    # Runs as the image's `nobody` user; the docker group grants socket access.
+    group_add:
+      - "${DOCKER_GID:?set DOCKER_GID in .env (run: getent group docker | cut -d: -f3)}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "./healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 2
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-proxy
+
   db:
     restart: always
 
@@ -28,14 +63,26 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      - DOCKER_HOST=tcp://socket-proxy:2375
+    labels:
+      # Read-only: nginx-proxy never writes to the Docker API.
+      socket-proxy.allow.get: *docker-read
+      socket-proxy.allow.head: *docker-ping
     volumes:
       - ./certs:/etc/nginx/certs
       - ./vhost:/etc/nginx/vhost.d
       - ./html:/usr/share/nginx/html
-      - /var/run/docker.sock:/tmp/docker.sock:ro
     depends_on:
-      - frontend
-      - api
+      socket-proxy:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+      api:
+        condition: service_started
+    networks:
+      - default
+      - docker-proxy
 
   acme-companion:
     image: nginxproxy/acme-companion:latest
@@ -44,13 +91,27 @@ services:
     environment:
       - DEFAULT_EMAIL=andrew@erhardt.cloud
       - NGINX_PROXY_CONTAINER=bible_nginx
+      - DOCKER_HOST=tcp://socket-proxy:2375
+    labels:
+      socket-proxy.allow.get: *docker-read
+      socket-proxy.allow.head: *docker-ping
+      # The only write access: reloading nginx after a certificate change, which
+      # acme-companion does by exec-ing into bible_nginx (and no other container).
+      socket-proxy.allow.post: '(/v1\.[0-9]+)?/(containers/bible_nginx/exec|exec/[0-9a-f]{64}/start)'
     volumes:
       - ./certs:/etc/nginx/certs
       - ./vhost:/etc/nginx/vhost.d
       - ./html:/usr/share/nginx/html
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on:
       - proxy
+    networks:
+      - default       # internet access, to reach Let's Encrypt
+      - docker-proxy
+
+networks:
+  # Only socket-proxy and its two clients; no internet access.
+  docker-proxy:
+    internal: true
 
 volumes:
   certs:
