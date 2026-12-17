@@ -7,7 +7,7 @@
 # never reach containers that don't use them.
 services:
   db:
-    image: postgres:15-alpine
+    image: postgres:15.20-alpine@sha256:2e7e6344f4d7374d441fadcf75f78025c797f3cc96938d7af60b733f10b43fe4
     container_name: bible_db
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}

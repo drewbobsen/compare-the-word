@@ -11,7 +11,7 @@ services:
   # (#19). Clients are allowed per container via `socket-proxy.allow.*` labels;
   # everything else is refused.
   socket-proxy:
-    image: wollomatic/socket-proxy:1.14.0
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
     container_name: bible_socket_proxy
     restart: always
     command:
@@ -57,7 +57,7 @@ services:
       - "3000"
 
   proxy:
-    image: nginxproxy/nginx-proxy:latest
+    image: nginxproxy/nginx-proxy:1.11.9@sha256:16a25b066fa4ddf21f35f9190046c34a8f37f2c445d2a3802d2e5c19ff794b9b
     container_name: bible_nginx
     restart: always
     ports:
@@ -85,7 +85,7 @@ services:
       - docker-proxy
 
   acme-companion:
-    image: nginxproxy/acme-companion:latest
+    image: nginxproxy/acme-companion:2.8.3@sha256:175bf2fd624e729cb6d6380f980a5f6929c187ff401a8c2c3e654fbc49923cc7
     container_name: acme-companion
     restart: always
     environment:

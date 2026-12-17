@@ -1,7 +1,7 @@
 # ==========================================
 # STAGE 1: The Builder (Used for Dev & Compiling)
 # ==========================================
-FROM rust:1-trixie AS builder
+FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS builder
 WORKDIR /app
 
 # Install cargo-watch so we can use it in development
@@ -15,7 +15,7 @@ RUN cargo build --release
 # STAGE 2: The Production Runtime
 # ==========================================
 # We switch to a microscopic Debian image that ONLY runs the binary
-FROM debian:trixie-slim AS runner
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runner
 WORKDIR /app
 
 # Install basic SSL libraries your API might need to make outgoing requests
