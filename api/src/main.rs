@@ -35,6 +35,22 @@ const MAX_DB_CONNECTIONS: u32 = 5;
 const MAX_CONCURRENT_SEARCHES: usize = 3;
 /// Longest search query accepted, in characters.
 const MAX_SEARCH_QUERY_CHARS: usize = 200;
+/// Memory budget for cached compare responses (#25). Entries are weighed by
+/// size, since a large chapter's JSON is many times a small one's.
+const COMPARE_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+/// Cached responses unused for this long are dropped.
+const COMPARE_CACHE_IDLE: Duration = Duration::from_secs(86_400);
+
+/// Compare response cache that holds at most `max_bytes` of keys and JSON.
+fn compare_cache(max_bytes: u64) -> Cache<String, String> {
+    Cache::builder()
+        .weigher(|key: &String, json: &String| {
+            u32::try_from(key.len() + json.len()).unwrap_or(u32::MAX)
+        })
+        .max_capacity(max_bytes)
+        .time_to_idle(COMPARE_CACHE_IDLE)
+        .build()
+}
 
 // 1. Define the shared Application State
 #[derive(Serialize, Clone)]
@@ -257,10 +273,7 @@ async fn main() {
         .expect("Failed to connect to database");
 
     // 2. Initialize the Moka Cache
-    let query_cache = Cache::builder()
-        .max_capacity(1_000) // Caps at 1,000 queries to protect RAM
-        .time_to_idle(Duration::from_secs(86_400)) // 24-hour idle expiration
-        .build();
+    let query_cache = compare_cache(COMPARE_CACHE_BYTES);
 
     // 3. Bundle the pool and cache into our AppState
     let state = AppState {
@@ -523,6 +536,22 @@ mod tests {
 
     fn segment(text: &str, matched: bool) -> HighlightSegment {
         HighlightSegment { text: text.to_string(), matched }
+    }
+
+    #[tokio::test]
+    async fn compare_cache_stays_within_its_byte_budget() {
+        let budget = 10_000;
+        let cache = compare_cache(budget);
+
+        // 100 entries of ~1 KB each: by count they'd all fit, by size only ~10 do.
+        for i in 0..100 {
+            cache.insert(format!("Ps:{i}:kjv:web"), "x".repeat(1_000)).await;
+        }
+        cache.run_pending_tasks().await;
+
+        assert!(cache.weighted_size() <= budget, "{} bytes cached", cache.weighted_size());
+        assert!(cache.entry_count() < 100);
+        assert!(cache.entry_count() > 0);
     }
 
     #[test]
