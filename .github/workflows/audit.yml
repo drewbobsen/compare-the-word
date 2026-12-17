@@ -1,0 +1,50 @@
+name: Dependency audit
+
+# Fails when a dependency has a known vulnerability (#26). Also runs weekly,
+# because new advisories are published for code that hasn't changed.
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['main']
+  schedule:
+    - cron: '17 6 * * 1' # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # Production dependencies only: dev tools never ship in the image.
+      # Reads package-lock.json, so no install is needed.
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
+  cargo-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Built from crates.io at a fixed version rather than through a
+      # third-party action. Takes a minute or two.
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
+
+      # Fails on vulnerabilities in Cargo.lock; "unsound" and "yanked"
+      # warnings are reported but don't fail the job.
+      - name: Audit API dependencies
+        working-directory: api
+        run: cargo audit
