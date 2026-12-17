@@ -88,13 +88,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Tagged with the commit SHA as well as :latest, so production can pin a
+      # known-good release and roll back to it (#31).
       - name: Push ${{ matrix.image }} image
         env:
-          TARGET: ${{ env.REGISTRY }}/${{ env.REPO_OWNER }}/compare-the-word-${{ matrix.image }}:latest
+          REPO: ${{ env.REGISTRY }}/${{ env.REPO_OWNER }}/compare-the-word-${{ matrix.image }}
         run: |
           docker load -i image.tar
-          docker tag compare-the-word-${{ matrix.image }}:scan "$TARGET"
-          docker push "$TARGET"
+          for tag in "$GITHUB_SHA" latest; do
+            docker tag compare-the-word-${{ matrix.image }}:scan "$REPO:$tag"
+            docker push "$REPO:$tag"
+          done
 
   # --- JOB 3: CREATE A GITHUB RELEASE ---
   # Runs only after both images were scanned and pushed. Lists every commit since
@@ -125,6 +129,8 @@ jobs:
           prev=$(git describe --tags --abbrev=0 --match 'release-*' "${GITHUB_SHA}^" 2>/dev/null || true)
 
           .github/scripts/release-notes.sh "$prev" "$GITHUB_SHA" > notes.md
+          echo >> notes.md
+          echo "**Images:** tagged \`${GITHUB_SHA}\`. To roll back to this release, set \`IMAGE_TAG=${GITHUB_SHA}\` in the server's \`.env\`." >> notes.md
           if [ -n "$prev" ]; then
             echo >> notes.md
             echo "**Full changelog:** https://github.com/${{ github.repository }}/compare/${prev}...${tag}" >> notes.md

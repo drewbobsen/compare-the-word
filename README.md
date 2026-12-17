@@ -69,6 +69,13 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
+## Rolling Back
+Every release pushes its images tagged with the commit SHA as well as `latest`; each [GitHub release](https://github.com/drewbobsen/compare-the-word/releases) lists its tag. To run an earlier release, set it in `.env`:
+```bash
+IMAGE_TAG=<commit SHA from the release notes>
+```
+then run the two update commands above. Remove the line (or set it to `latest`) to go back to the newest release. The API and frontend always use the same tag, since they're built together.
+
 ## Switching an Existing Database to the Read-Only API Role
 Database init scripts only run on a brand-new database. If yours was created before `zz-api-readonly-role.sh` existed, create the role by hand (the script is safe to run more than once):
 

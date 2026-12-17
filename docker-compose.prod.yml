@@ -39,14 +39,16 @@ services:
   db:
     restart: always
 
+  # IMAGE_TAG (in .env) pins both images to one release's commit SHA, for
+  # rollbacks; unset, the newest release (:latest) runs. See README.
   api:
-    image: ghcr.io/drewbobsen/compare-the-word-api:latest
+    image: ghcr.io/drewbobsen/compare-the-word-api:${IMAGE_TAG:-latest}
     restart: always
     expose:
       - "8080"
 
   frontend:
-    image: ghcr.io/drewbobsen/compare-the-word-frontend:latest
+    image: ghcr.io/drewbobsen/compare-the-word-frontend:${IMAGE_TAG:-latest}
     restart: always
     environment:
       - NODE_ENV=production
