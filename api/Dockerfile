@@ -18,8 +18,12 @@ RUN cargo build --release
 FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runner
 WORKDIR /app
 
-# Install basic SSL libraries your API might need to make outgoing requests
-RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
+# Apply Debian's security updates (the base image is only rebuilt every few
+# weeks, and the release scan fails on fixable vulnerabilities, #30), then
+# install the CA certificates the API needs for TLS.
+RUN apt-get update && apt-get upgrade -y \
+  && apt-get install -y ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
 
 # Run as an unprivileged user, not root.
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
