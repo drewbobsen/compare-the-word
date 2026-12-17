@@ -1,10 +1,11 @@
 import { Suspense } from 'react';
 import ControlBar from './ControlBar';
 import { Metadata } from 'next';
+import { notFound } from 'next/navigation';
 import SearchOverlay from './SearchOverlay';
 import VerseAnchor from './VerseAnchor';
 import { fetchJson } from './api';
-import { DEFAULT_BOOK, DEFAULT_CHAPTER, defaultTranslations } from './defaults';
+import { BookInfo, SearchParams, TranslationInfo, resolveComparison } from './comparison';
 // 1. UPDATED Interfaces for the Diff Engine
 export interface DiffToken {
   text: string;
@@ -15,16 +16,6 @@ export interface VerseDiffResponse {
   verse: number;
   text_1: DiffToken[];
   text_2: DiffToken[];
-}
-
-interface BookInfo {
-  book: string;
-  chapter_count: number;
-}
-
-interface TranslationInfo {
-  code: string;
-  name: string;
 }
 
 // 2. The OSIS Translation Map 
@@ -149,24 +140,38 @@ const renderTokens = (tokens: DiffToken[]) => {
   ));
 };
 
+// Both fetches are cached and shared with the page, so metadata and page
+// resolve the URL against the same lists.
+async function fetchLists() {
+  return Promise.all([
+    fetchJson<BookInfo[]>('/api/books', { cache: 'force-cache' }),
+    fetchJson<TranslationInfo[]>('/api/translations', { cache: 'force-cache' }),
+  ]);
+}
+
 export async function generateMetadata({
   searchParams,
 }:{
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  searchParams: Promise<SearchParams>;
 }): Promise<Metadata> {
   const params = await searchParams;
+  const [books, translations] = await fetchLists();
 
-  // Same cached request as the page's, so metadata and page pick the same defaults.
-  const translations = await fetchJson<TranslationInfo[]>('/api/translations', { cache: 'force-cache' });
-  const [defaultT1, defaultT2] = defaultTranslations(translations?.map((t) => t.code));
+  // API unavailable: nothing can be checked, so describe nothing from the URL
+  // and keep this temporary page out of search results.
+  if (!books || !translations) {
+    return { robots: { index: false } };
+  }
 
-  const bookCode = (params.book as string) || DEFAULT_BOOK;
-  const chapter = Number(params.chapter) || DEFAULT_CHAPTER;
-  const t1 = ((params.t1 as string) || defaultT1).toUpperCase();
-  const t2 = ((params.t2 as string) || defaultT2).toUpperCase();
+  const comparison = resolveComparison(params, books, translations);
+  if (!comparison) notFound();
 
-  const bookName = BOOK_MAP[bookCode] || "Genesis";
-  const canonicalUrl = `https://comparetheword.app/?book=${bookCode}&chapter=${chapter}&t1=${t1.toLowerCase()}&t2=${t2.toLowerCase()}`;
+  const { book: bookCode, chapter } = comparison;
+  const t1 = comparison.t1.toUpperCase();
+  const t2 = comparison.t2.toUpperCase();
+
+  const bookName = BOOK_MAP[bookCode] ?? bookCode;
+  const canonicalUrl = `https://comparetheword.app/?book=${encodeURIComponent(bookCode)}&chapter=${chapter}&t1=${encodeURIComponent(comparison.t1)}&t2=${encodeURIComponent(comparison.t2)}`;
 
   return {
     title: `${bookName} ${chapter}: ${t1} vs ${t2} | CompareTheWord`,
@@ -188,17 +193,10 @@ export async function generateMetadata({
 export default async function ComparePage({
   searchParams,
 }: {
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>; 
+  searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
-
-  const book = (params.book as string) || DEFAULT_BOOK;
-  const chapter = Number(params.chapter) || DEFAULT_CHAPTER;
-
-  const [rawBooks, translations] = await Promise.all([
-    fetchJson<BookInfo[]>('/api/books', { cache: 'force-cache' }),
-    fetchJson<TranslationInfo[]>('/api/translations', { cache: 'force-cache' }),
-  ]);
+  const [rawBooks, translations] = await fetchLists();
 
   if (!rawBooks || !translations) {
     return (
@@ -215,11 +213,11 @@ export default async function ComparePage({
     );
   }
 
-  const sortedBooks = rawBooks.sort((a, b) => canonicalRank(a.book) - canonicalRank(b.book));
+  const comparison = resolveComparison(params, rawBooks, translations);
+  if (!comparison) notFound();
+  const { book, chapter, t1: currentT1, t2: currentT2 } = comparison;
 
-  const [defaultT1, defaultT2] = defaultTranslations(translations.map((t) => t.code));
-  const currentT1 = (params.t1 as string) || defaultT1;
-  const currentT2 = (params.t2 as string) || defaultT2;
+  const sortedBooks = rawBooks.sort((a, b) => canonicalRank(a.book) - canonicalRank(b.book));
 
   // Update verse array to expect the new Diff objects
   let verses: VerseDiffResponse[] = [];
