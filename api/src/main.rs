@@ -1,21 +1,41 @@
 use axum::{
-    extract::{Query, State},
+    extract::{Query, Request, State},
+    middleware::Next,
     routing::get,
     http::header,
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     http::StatusCode,
     Router,
     Json,
 };
 use moka::future::Cache;
 use serde::{Deserialize, Serialize};
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
 use sqlx::FromRow;
 use dotenvy::dotenv;
 use std::env;
+use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 use similar::{ChangeTag, TextDiff};
+use tokio::sync::Semaphore;
+
+// Limits that keep a burst of slow requests from tying up the whole API (#21).
+/// Postgres cancels any single query that runs longer than this.
+const STATEMENT_TIMEOUT: &str = "2s";
+/// How long a request waits for a free database connection before failing.
+const POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Upper bound on the time spent handling any one request.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Size of the database connection pool.
+const MAX_DB_CONNECTIONS: u32 = 5;
+/// Searches allowed at once. Kept below MAX_DB_CONNECTIONS so a flood of
+/// searches always leaves connections free for the rest of the site.
+const MAX_CONCURRENT_SEARCHES: usize = 3;
+/// Longest search query accepted, in characters.
+const MAX_SEARCH_QUERY_CHARS: usize = 200;
+
 // 1. Define the shared Application State
 #[derive(Serialize, Clone)]
 pub struct DiffToken {
@@ -34,6 +54,8 @@ pub struct VerseDiffResponse {
 struct AppState {
     db: PgPool,
     cache: Cache<String, String>,
+    /// One permit per search allowed to run at the same time.
+    search_slots: Arc<Semaphore>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +110,31 @@ async fn add_security_headers(mut response: axum::response::Response) -> axum::r
     response
 }
 
+/// Answers 503 when a request takes longer than `limit`. Dropping the handler
+/// future also drops any query it is waiting on, which returns its connection.
+async fn timeout_requests(State(limit): State<Duration>, request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_owned();
+    match tokio::time::timeout(limit, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => {
+            eprintln!("Request to {path} timed out after {limit:?}");
+            (StatusCode::SERVICE_UNAVAILABLE, "Request timed out").into_response()
+        }
+    }
+}
+
+fn app(state: AppState, request_timeout: Duration) -> Router {
+    Router::new()
+        .route("/api/compare", get(compare_verses))
+        .route("/api/translations", get(get_translations))
+        .route("/api/books", get(get_books))
+        .route("/api/search", get(search_verses))
+        .layer(axum::middleware::from_fn_with_state(request_timeout, timeout_requests))
+        // Outermost, so timeout responses get the headers too.
+        .layer(axum::middleware::map_response(add_security_headers))
+        .with_state(state)
+}
+
 /// Word-level diff of two verse texts, returned as display tokens for each side.
 /// Whitespace-only tokens are never marked as different, so only changed words
 /// get highlighted.
@@ -136,9 +183,14 @@ async fn main() {
     let addr = format!("0.0.0.0:{}", port);
     println!("Connecting to the database...");
 
+    let connect_options = PgConnectOptions::from_str(&database_url)
+        .expect("DATABASE_URL is not a valid Postgres connection URL")
+        .options([("statement_timeout", STATEMENT_TIMEOUT)]);
+
     let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&database_url)
+        .max_connections(MAX_DB_CONNECTIONS)
+        .acquire_timeout(POOL_ACQUIRE_TIMEOUT)
+        .connect_with(connect_options)
         .await
         .expect("Failed to connect to database");
 
@@ -152,15 +204,10 @@ async fn main() {
     let state = AppState {
         db: pool,
         cache: query_cache,
+        search_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_SEARCHES)),
     };
 
-    let app = Router::new()
-        .route("/api/compare", get(compare_verses))
-        .route("/api/translations", get(get_translations))
-        .route("/api/books", get(get_books))
-        .route("/api/search", get(search_verses))
-        .layer(axum::middleware::map_response(add_security_headers))
-        .with_state(state); // Pass the combined state here
+    let app = app(state, REQUEST_TIMEOUT);
 
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
     println!("Server running! Try fetching: {addr}/api/compare?book=Gen&chapter=1&t1=kjv&t2=web");
@@ -287,6 +334,19 @@ async fn search_verses(
     if search_term.is_empty() {
         return (StatusCode::BAD_REQUEST, "Search query cannot be empty").into_response();
     }
+    if search_term.chars().count() > MAX_SEARCH_QUERY_CHARS {
+        return (StatusCode::BAD_REQUEST, "Search query is too long").into_response();
+    }
+
+    // Held until the search finishes. When every slot is taken, refuse at once
+    // rather than queue, so searches can't take all the database connections.
+    let Ok(_search_slot) = state.search_slots.try_acquire() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::RETRY_AFTER, "1")],
+            "Too many searches in progress, try again shortly",
+        ).into_response();
+    };
 
     let translation = params.t.unwrap_or_else(|| "kjv".to_string()).to_lowercase();
 
@@ -381,6 +441,58 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).await.unwrap();
         response.to_lowercase()
+    }
+
+    /// State whose pool never connects, for requests that must not reach the database.
+    fn offline_state(search_slots: usize) -> AppState {
+        AppState {
+            db: PgPoolOptions::new()
+                .acquire_timeout(Duration::from_millis(100))
+                .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+                .unwrap(),
+            cache: Cache::new(1),
+            search_slots: Arc::new(Semaphore::new(search_slots)),
+        }
+    }
+
+    #[tokio::test]
+    async fn overlong_search_query_is_rejected() {
+        let app = app(offline_state(1), REQUEST_TIMEOUT);
+        let longest = "a".repeat(MAX_SEARCH_QUERY_CHARS);
+        let too_long = "a".repeat(MAX_SEARCH_QUERY_CHARS + 1);
+
+        let response = raw_get(app.clone(), &format!("/api/search?q={too_long}")).await;
+        assert!(response.starts_with("http/1.1 400"), "{response}");
+
+        // At the limit the query is accepted and goes on to the (offline) database.
+        let response = raw_get(app, &format!("/api/search?q={longest}")).await;
+        assert!(!response.starts_with("http/1.1 400"), "{response}");
+    }
+
+    #[tokio::test]
+    async fn search_is_refused_when_all_slots_are_busy() {
+        let state = offline_state(1);
+        let _busy = state.search_slots.clone().try_acquire_owned().unwrap();
+
+        let response = raw_get(app(state, REQUEST_TIMEOUT), "/api/search?q=light").await;
+        assert!(response.starts_with("http/1.1 503"), "{response}");
+        assert!(response.contains("retry-after: 1"), "{response}");
+    }
+
+    #[tokio::test]
+    async fn slow_requests_time_out() {
+        let app = Router::new()
+            .route("/slow", get(|| async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                "done"
+            }))
+            .layer(axum::middleware::from_fn_with_state(
+                Duration::from_millis(50),
+                timeout_requests,
+            ));
+
+        let response = raw_get(app, "/slow").await;
+        assert!(response.starts_with("http/1.1 503"), "{response}");
     }
 
     #[tokio::test]
