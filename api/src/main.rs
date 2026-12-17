@@ -207,6 +207,7 @@ fn app(state: AppState, request_timeout: Duration) -> Router {
         .route("/api/translations", get(get_translations))
         .route("/api/books", get(get_books))
         .route("/api/search", get(search_verses))
+        .route("/api/health", get(health))
         .layer(axum::middleware::from_fn_with_state(request_timeout, timeout_requests))
         // Outermost, so timeout responses get the headers too.
         .layer(axum::middleware::map_response(add_security_headers))
@@ -250,14 +251,55 @@ fn internal_error(context: &str, e: impl std::fmt::Display) -> (StatusCode, &'st
 }
 
 
+/// Reports whether the API can reach the database (#32). Used by the
+/// container healthcheck and by uptime monitors, through the public site.
+async fn health(State(state): State<AppState>) -> Response {
+    let status = match sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&state.db).await {
+        Ok(_) => (StatusCode::OK, "ok"),
+        Err(e) => {
+            eprintln!("Health check failed: {e}");
+            (StatusCode::SERVICE_UNAVAILABLE, "database unavailable")
+        }
+    };
+    // Never cached anywhere, so a monitor always sees the current state.
+    (status.0, [(header::CACHE_CONTROL, "no-store")], status.1).into_response()
+}
+
+/// How long `bible_api healthcheck` waits for the API before calling it unhealthy.
+const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Asks the API at `addr` for /api/health; true only for a 200 response.
+/// Lets the container check itself without curl in the image.
+async fn api_is_healthy(addr: &str) -> bool {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let check = async {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.ok()?;
+        let request = "GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+        stream.write_all(request.as_bytes()).await.ok()?;
+        let mut status_line = [0u8; 12];
+        stream.read_exact(&mut status_line).await.ok()?;
+        Some(&status_line == b"HTTP/1.1 200")
+    };
+    matches!(tokio::time::timeout(HEALTHCHECK_TIMEOUT, check).await, Ok(Some(true)))
+}
+
 #[tokio::main]
 async fn main() {
     dotenv().ok();
 
+    let port = env::var("PORT").unwrap_or_else(|_| "8080".to_string());
+
+    // `bible_api healthcheck`: the container's HEALTHCHECK command. Exits 0 if
+    // the running API reports healthy, 1 otherwise.
+    if env::args().nth(1).as_deref() == Some("healthcheck") {
+        let healthy = api_is_healthy(&format!("127.0.0.1:{port}")).await;
+        std::process::exit(if healthy { 0 } else { 1 });
+    }
+
     let database_url = env::var("DATABASE_URL")
         .expect("DATABASE_URL must be set in the .envfile");
 
-    let port = env::var("PORT").unwrap_or_else(|_| "8080".to_string());
     let addr = format!("0.0.0.0:{}", port);
     println!("Connecting to the database...");
 
@@ -520,6 +562,33 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).await.unwrap();
         response.to_lowercase()
+    }
+
+    #[tokio::test]
+    async fn health_reports_an_unreachable_database() {
+        let response = raw_get(app(offline_state(1), REQUEST_TIMEOUT), "/api/health").await;
+        assert!(response.starts_with("http/1.1 503"), "{response}");
+        assert!(response.contains("cache-control: no-store"), "{response}");
+    }
+
+    /// Serves `app` on a random local port and returns its address.
+    async fn serve(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        addr
+    }
+
+    #[tokio::test]
+    async fn healthcheck_passes_only_on_200() {
+        let healthy = serve(Router::new().route("/api/health", get(|| async { "ok" }))).await;
+        assert!(api_is_healthy(&healthy).await);
+
+        let unhealthy = serve(app(offline_state(1), REQUEST_TIMEOUT)).await;
+        assert!(!api_is_healthy(&unhealthy).await);
+
+        // Nothing listening.
+        assert!(!api_is_healthy("127.0.0.1:1").await);
     }
 
     /// State whose pool never connects, for requests that must not reach the database.

@@ -30,5 +30,10 @@ COPY --from=builder /app/target/release/bible_api .
 
 USER app
 
+# Docker marks the container unhealthy when the API or its database stops
+# answering (#32). The binary checks itself, so the image needs no curl.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["./bible_api", "healthcheck"]
+
 # Run the binary
 CMD ["./bible_api"]
