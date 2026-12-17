@@ -27,14 +27,6 @@ interface TranslationInfo {
   name: string;
 }
 
-export interface SearchResult {
-  book: string;
-  chapter: number;
-  verse: number;
-  text: string;
-  highlight: string | null;
-}
-
 // 2. The OSIS Translation Map 
 const BOOK_MAP: Record<string, string> = {
   // Old Testament

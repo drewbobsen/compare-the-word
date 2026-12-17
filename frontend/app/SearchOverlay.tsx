@@ -3,12 +3,18 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+// A piece of a search snippet; `matched` pieces are the words that hit the query.
+export interface HighlightSegment {
+  text: string;
+  matched: boolean;
+}
+
 export interface SearchResult {
   book: string;
   chapter: number;
   verse: number;
   text: string;
-  highlight: string | null;
+  highlight: HighlightSegment[];
 }
 
 export default function SearchOverlay({ translation, t2 }: { translation: string; t2: string }) {
@@ -110,7 +116,7 @@ export default function SearchOverlay({ translation, t2 }: { translation: string
               {error && <p className="text-red-400 text-sm">{error}</p>}
               
               {!loading && hasSearched && results.length === 0 && query && !error && (
-                <p className="text-zinc-500 text-center py-8">No results found for "{query}".</p>
+                <p className="text-zinc-500 text-center py-8">No results found for &ldquo;{query}&rdquo;.</p>
               )}
 
               {results.map((result, index) => (
@@ -123,12 +129,14 @@ export default function SearchOverlay({ translation, t2 }: { translation: string
                   <h3 className="text-sm font-mono text-zinc-500 mb-1">
                     {result.book} {result.chapter}:{result.verse}
                   </h3>
-                  <p
-                    className="text-zinc-300 leading-relaxed search-highlight"
-                    dangerouslySetInnerHTML={{
-                      __html: result.highlight || result.text
-                    }}
-                  />
+                  {/* Rendered as text nodes, never as HTML (#23). */}
+                  <p className="text-zinc-300 leading-relaxed">
+                    {result.highlight.length > 0
+                      ? result.highlight.map((segment, i) =>
+                          segment.matched ? <b key={i}>{segment.text}</b> : segment.text
+                        )
+                      : result.text}
+                  </p>
                 </button>
               ))}
             </div>

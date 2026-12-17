@@ -91,13 +91,75 @@ pub struct SearchQuery {
     pub t: Option<String>, // Optional translation filter
 }
 
-#[derive(Serialize, FromRow)]
+/// A search hit as read from the database; `highlight` is the ts_headline
+/// snippet with matches wrapped in MATCH_START / MATCH_END.
+#[derive(FromRow)]
+struct SearchRow {
+    book: String,
+    chapter: i32,
+    verse: i32,
+    text: String,
+    highlight: Option<String>,
+}
+
+#[derive(Serialize)]
 pub struct SearchResult {
     pub book: String,
     pub chapter: i32,
     pub verse: i32,
     pub text: String,
-    pub highlight: Option<String>,
+    /// The snippet to display, as plain-text pieces. The frontend renders these
+    /// as text nodes, so no HTML from the database ever reaches the page (#23).
+    pub highlight: Vec<HighlightSegment>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct HighlightSegment {
+    pub text: String,
+    /// True for a word that matched the search.
+    pub matched: bool,
+}
+
+// ts_headline wraps matches in these instead of HTML tags. Control characters
+// never occur in verse text, so they can't be confused with real content.
+const MATCH_START: char = '\u{2}';
+const MATCH_END: char = '\u{3}';
+const HEADLINE_OPTIONS: &str = "StartSel=\u{2}, StopSel=\u{3}, MaxWords=35, MinWords=15";
+
+/// Splits a ts_headline snippet at the match markers. Markers are dropped and
+/// empty pieces skipped; an unpaired marker just switches matching on or off.
+fn split_highlight(snippet: &str) -> Vec<HighlightSegment> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut matched = false;
+
+    for c in snippet.chars() {
+        if c == MATCH_START || c == MATCH_END {
+            if !current.is_empty() {
+                segments.push(HighlightSegment { text: std::mem::take(&mut current), matched });
+            }
+            matched = c == MATCH_START;
+        } else {
+            current.push(c);
+        }
+    }
+    if !current.is_empty() {
+        segments.push(HighlightSegment { text: current, matched });
+    }
+    segments
+}
+
+impl From<SearchRow> for SearchResult {
+    fn from(row: SearchRow) -> Self {
+        let highlight = split_highlight(row.highlight.as_deref().unwrap_or(&row.text));
+        SearchResult {
+            book: row.book,
+            chapter: row.chapter,
+            verse: row.verse,
+            text: row.text,
+            highlight,
+        }
+    }
 }
 
 /// Adds security headers to every API response. The frontend sets its own headers
@@ -352,14 +414,14 @@ async fn search_verses(
 
     // 2. Execute the Full-Text Search
     // plainto_tsquery ensures things like "the light" don't break the SQL syntax
-    let query_result = sqlx::query_as::<_, SearchResult>(
+    let query_result = sqlx::query_as::<_, SearchRow>(
         r#"
         SELECT 
             book, 
             chapter, 
             verse, 
             text,
-            ts_headline('english', text, plainto_tsquery('english', $2), 'StartSel=<b>, StopSel=</b>, MaxWords=35, MinWords=15') as highlight
+            ts_headline('english', text, plainto_tsquery('english', $2), $3) as highlight
         FROM verses
         WHERE translation_code = $1 
           AND search_vector @@ plainto_tsquery('english', $2)
@@ -369,12 +431,16 @@ async fn search_verses(
     )
     .bind(&translation)
     .bind(search_term)
+    .bind(HEADLINE_OPTIONS)
     .fetch_all(&state.db)
     .await;
 
     // 3. Return the JSON payload
     match query_result {
-        Ok(results) => (StatusCode::OK, Json(results)).into_response(),
+        Ok(rows) => {
+            let results: Vec<SearchResult> = rows.into_iter().map(SearchResult::from).collect();
+            (StatusCode::OK, Json(results)).into_response()
+        }
         Err(e) => {
             eprintln!("Database search error: {}", e);
             (StatusCode::INTERNAL_SERVER_ERROR, "Failed to execute search").into_response()
@@ -453,6 +519,50 @@ mod tests {
             cache: Cache::new(1),
             search_slots: Arc::new(Semaphore::new(search_slots)),
         }
+    }
+
+    fn segment(text: &str, matched: bool) -> HighlightSegment {
+        HighlightSegment { text: text.to_string(), matched }
+    }
+
+    #[test]
+    fn highlight_is_split_at_match_markers() {
+        assert_eq!(
+            split_highlight("Let there be \u{2}light\u{3}: and there was \u{2}light\u{3}"),
+            vec![
+                segment("Let there be ", false),
+                segment("light", true),
+                segment(": and there was ", false),
+                segment("light", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn html_in_a_snippet_stays_plain_text() {
+        let html = "<img src=x onerror=alert(1)> & <b>";
+        assert_eq!(split_highlight(html), vec![segment(html, false)]);
+    }
+
+    #[test]
+    fn missing_headline_falls_back_to_the_verse_text() {
+        let row = SearchRow {
+            book: "Gen".into(),
+            chapter: 1,
+            verse: 3,
+            text: "And God said".into(),
+            highlight: None,
+        };
+        assert_eq!(SearchResult::from(row).highlight, vec![segment("And God said", false)]);
+    }
+
+    #[test]
+    fn unpaired_markers_do_not_lose_text() {
+        assert_eq!(
+            split_highlight("a \u{2}b"),
+            vec![segment("a ", false), segment("b", true)]
+        );
+        assert_eq!(split_highlight("\u{3}\u{2}\u{3}"), vec![]);
     }
 
     #[tokio::test]
