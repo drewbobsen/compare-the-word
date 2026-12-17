@@ -21,6 +21,9 @@ jobs:
     permissions:
       contents: read
     strategy:
+      # Scan both images even if one fails, so every finding shows up in one
+      # run. Nothing is pushed unless both pass.
+      fail-fast: false
       matrix:
         image: [frontend, api]
 

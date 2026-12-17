@@ -23,6 +23,13 @@ FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f5
 WORKDIR /app
 ENV NODE_ENV=production
 
+# The server runs with plain `node`, so remove the package managers that come
+# with the base image. They're never used here, and npm's bundled
+# dependencies (e.g. tar) fail the Trivy scan whenever they lag behind (#30).
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
+
 # Copy ONLY the necessary standalone files from the builder stage
 # No public/ folder currently; re-enable this if static assets are added.
 #COPY --from=builder /app/public ./public
