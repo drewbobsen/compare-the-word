@@ -55,3 +55,8 @@ updates:
     groups:
       npm:
         update-types: [minor, patch]
+    ignore:
+      # Types must match the Node version the images run (24 LTS); bump them
+      # together with the node image.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
