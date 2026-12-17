@@ -1,0 +1,6 @@
+# Kept out of the Docker build context (#28).
+# Build output: large, and rebuilt inside the image anyway.
+target
+# Secrets must never be copied into an image.
+.env*
+.git

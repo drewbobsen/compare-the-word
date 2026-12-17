@@ -2,3 +2,5 @@ node_modules
 .next
 .git
 README.md
+# Secrets must never be copied into an image (#28).
+.env*
