@@ -60,3 +60,8 @@ updates:
       # together with the node image.
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
+      # typescript-eslint (via eslint-config-next) supports TypeScript up to
+      # 6.0.x, and ESLint crashes with TypeScript 7. Bump by hand once it does:
+      # https://github.com/typescript-eslint/typescript-eslint/issues/10940
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
