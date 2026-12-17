@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { connection } from "next/server";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -16,11 +17,15 @@ export const metadata: Metadata = {
   title: "COMPARETHEWORD.APP",
   description: "Compare the different versions of the Bible.",
 };
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Render every page per request, never at build time: the CSP nonce from
+  // proxy.ts is only added to scripts rendered for a request (#33).
+  await connection();
+
   return (
     <html
       lang="en"
