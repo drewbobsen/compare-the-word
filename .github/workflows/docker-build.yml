@@ -11,16 +11,75 @@ env:
   REPO_OWNER: drewbobsen
 
 jobs:
-  # --- JOB 1: BUILD THE NEXT.JS FRONTEND ---
-  build-frontend:
+  # --- JOB 1: BUILD AND SCAN BOTH IMAGES ---
+  # Builds each image without pushing it and scans it with Trivy (#30). This
+  # job can only read the repository: the scanner is third-party code, so it
+  # never gets a token that can push images (trivy-action passes the job's
+  # GITHUB_TOKEN to setup-trivy). Fails on fixable HIGH/CRITICAL vulnerabilities.
+  build-and-scan:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
+    strategy:
+      matrix:
+        image: [frontend, api]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build ${{ matrix.image }} image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./${{ matrix.image }}
+          load: true
+          push: false
+          tags: compare-the-word-${{ matrix.image }}:scan
+
+      - name: Save image
+        run: docker save -o image.tar compare-the-word-${{ matrix.image }}:scan
+
+      # Pinned by commit: in March 2026 attackers rewrote almost every
+      # trivy-action tag to steal CI secrets (GHSA-69fq-xp46-6x23). v0.36.0 and
+      # Trivy v0.77.0 are immutable releases published after the incident.
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          input: image.tar
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          # Only vulnerabilities with a fix available: unfixed ones in the base
+          # image would otherwise block every release with nothing to do about it.
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Upload scanned image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.image }}
+          path: image.tar
+          retention-days: 1
+
+  # --- JOB 2: PUSH THE SCANNED IMAGES ---
+  # Runs only if both scans passed, and pushes exactly the images that were
+  # scanned. The only job that can write to the registry.
+  push:
+    needs: build-and-scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [frontend, api]
+
+    steps:
+      - name: Download scanned image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ matrix.image }}
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -29,44 +88,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push Frontend image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ./frontend
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.REPO_OWNER }}/compare-the-word-frontend:latest
-
-
-  # --- JOB 2: BUILD THE RUST API ---
-  build-api:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push API image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ./api
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.REPO_OWNER }}/compare-the-word-api:latest
+      - name: Push ${{ matrix.image }} image
+        env:
+          TARGET: ${{ env.REGISTRY }}/${{ env.REPO_OWNER }}/compare-the-word-${{ matrix.image }}:latest
+        run: |
+          docker load -i image.tar
+          docker tag compare-the-word-${{ matrix.image }}:scan "$TARGET"
+          docker push "$TARGET"
 
   # --- JOB 3: CREATE A GITHUB RELEASE ---
-  # Runs only after both images were built and pushed. Lists every commit since
+  # Runs only after both images were scanned and pushed. Lists every commit since
   # the previous release, with the issues each one fixes.
   release:
-    needs: [build-frontend, build-api]
+    needs: push
     runs-on: ubuntu-latest
     permissions:
       contents: write
