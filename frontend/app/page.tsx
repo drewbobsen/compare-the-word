@@ -7,7 +7,8 @@ import VerseAnchor from './VerseAnchor';
 import MobileVerseView from './MobileVerseView';
 import { VerseDiffResponse, VerseText } from './VerseText';
 import { fetchJson } from './api';
-import { BookInfo, SearchParams, TranslationInfo, resolveComparison } from './comparison';
+import ChapterNav from './ChapterNav';
+import { BookInfo, ChapterLink, ChapterRef, SearchParams, TranslationInfo, adjacentChapters, resolveComparison } from './comparison';
 // 2. The OSIS Translation Map 
 const BOOK_MAP: Record<string, string> = {
   // Old Testament
@@ -204,6 +205,13 @@ export default async function ComparePage({
   const currentBookData = sortedBooks.find((b) => b.book === book);
   const chapterCount = currentBookData ? currentBookData.chapter_count : 1;
 
+  // Neighbouring chapters, crossing book boundaries, named for their buttons.
+  const withLabel = (ref: ChapterRef | null): ChapterLink | null =>
+    ref && { ...ref, label: `${BOOK_MAP[ref.book] ?? ref.book} ${ref.chapter}` };
+  const adjacent = adjacentChapters(sortedBooks, book, chapter);
+  const prevChapter = withLabel(adjacent.prev);
+  const nextChapter = withLabel(adjacent.next);
+
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-zinc-950 text-zinc-300 font-sans selection:bg-zinc-700">
       
@@ -219,12 +227,16 @@ export default async function ComparePage({
         bookMap={BOOK_MAP}
       />
 
-      <main className="flex-1 overflow-y-auto p-4 lg:p-8 custom-scrollbar">
+      {/* Keyed by chapter: the chapter scrolls inside <main>, not the window,
+          so Next.js would otherwise keep the old scroll position and open the
+          next chapter at the bottom. A translation change keeps its place. */}
+      <main key={`${book}-${chapter}`} className="flex-1 overflow-y-auto p-4 lg:p-8 custom-scrollbar">
         <SearchOverlay translation={currentT1} t2={currentT2} />
         <Suspense fallback={null}>
           <VerseAnchor />
         </Suspense>
         <div className="max-w-6xl mx-auto pb-4">
+          <ChapterNav prev={prevChapter} next={nextChapter} t1={currentT1} t2={currentT2} position="top" />
           {versesFailed ? (
             <div className="text-zinc-500 mt-8">This chapter couldn&apos;t be loaded right now. Please try again in a moment.</div>
           ) : verses.length === 0 ? (
@@ -241,7 +253,8 @@ export default async function ComparePage({
                 book={book}
                 bookName={BOOK_MAP[book] ?? book}
                 chapter={chapter}
-                chapterCount={chapterCount}
+                prevChapter={prevChapter}
+                nextChapter={nextChapter}
                 t1={currentT1}
                 t2={currentT2}
               />
@@ -281,6 +294,7 @@ export default async function ComparePage({
             </div>
             </>
           )}
+          <ChapterNav prev={prevChapter} next={nextChapter} t1={currentT1} t2={currentT2} position="bottom" />
         </div>
         {/* NON-OBSTRUCTIVE FOOTER */}
         <footer className="mt-16 mb-4 text-center">

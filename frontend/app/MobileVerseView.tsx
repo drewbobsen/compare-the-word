@@ -1,8 +1,10 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { VerseDiffResponse, VerseText } from './VerseText';
+import { ChapterLink, chapterHref } from './comparison';
+import { WIDE_SCREEN_QUERY, arrowDirection } from './arrowKeys';
 
 // A horizontal drag this long (px), and mostly sideways, counts as a swipe.
 const SWIPE_MIN_DISTANCE = 50;
@@ -12,18 +14,21 @@ interface Props {
   book: string;
   bookName: string;
   chapter: number;
-  chapterCount: number;
+  /** The chapters before and after this one, possibly in another book. */
+  prevChapter: ChapterLink | null;
+  nextChapter: ChapterLink | null;
   t1: string;
   t2: string;
 }
 
 /**
  * Small-screen comparison: one verse at a time, the two translations stacked.
- * Move with the buttons or by swiping; at either end of the chapter they go on
- * to the next or previous chapter. The verse shown is kept in `?verse=`, so a
+ * Move with the buttons, by swiping or with ← / →; at either end of the
+ * chapter they go on to the next or previous chapter, crossing into the
+ * neighbouring book. The verse shown is kept in `?verse=`, so a
  * refresh or a shared link opens on it.
  */
-export default function MobileVerseView({ verses, book, bookName, chapter, chapterCount, t1, t2 }: Props) {
+export default function MobileVerseView({ verses, book, bookName, chapter, prevChapter, nextChapter, t1, t2 }: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const verseParam = searchParams.get('verse');
@@ -51,14 +56,10 @@ export default function MobileVerseView({ verses, book, bookName, chapter, chapt
   const current = verses[Math.min(index, verses.length - 1)];
   const isFirst = index <= 0;
   const isLast = index >= verses.length - 1;
-  const hasPrevChapter = chapter > 1;
-  const hasNextChapter = chapter < chapterCount;
 
-  const chapterUrl = (target: number, verse?: string) => {
-    const params = new URLSearchParams({ book, chapter: String(target), t1, t2 });
-    if (verse) params.set('verse', verse);
-    return `/?${params.toString()}`;
-  };
+  // "Ch. 4" within this book, the full name ("Acts 1") when crossing into another.
+  const chapterLabel = (target: ChapterLink) =>
+    target.book === book ? `Ch. ${target.chapter}` : target.label;
 
   const showVerse = (i: number) => {
     setIndex(i);
@@ -74,13 +75,33 @@ export default function MobileVerseView({ verses, book, bookName, chapter, chapt
 
   const goPrev = () => {
     if (!isFirst) showVerse(index - 1);
-    else if (hasPrevChapter) router.push(chapterUrl(chapter - 1, 'last'));
+    else if (prevChapter) router.push(chapterHref(prevChapter, t1, t2, 'last'));
   };
 
   const goNext = () => {
     if (!isLast) showVerse(index + 1);
-    else if (hasNextChapter) router.push(chapterUrl(chapter + 1));
+    else if (nextChapter) router.push(chapterHref(nextChapter, t1, t2));
   };
+
+  // ← / → step through verses while this view is the one showing. The latest
+  // goPrev/goNext are read through a ref so the listener is added only once.
+  const navigate = useRef({ goPrev, goNext });
+  useEffect(() => {
+    navigate.current = { goPrev, goNext };
+  });
+  useEffect(() => {
+    const wide = window.matchMedia(WIDE_SCREEN_QUERY);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (wide.matches) return;
+      const direction = arrowDirection(e);
+      if (!direction) return;
+      e.preventDefault();
+      if (direction === 'prev') navigate.current.goPrev();
+      else navigate.current.goNext();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const onTouchStart = (e: React.TouchEvent) => {
     const t = e.touches[0];
@@ -100,7 +121,7 @@ export default function MobileVerseView({ verses, book, bookName, chapter, chapt
   };
 
   const navButton =
-    'flex-1 min-h-11 px-3 rounded-md border border-zinc-800 bg-zinc-900 text-sm text-zinc-300 active:bg-zinc-800 disabled:opacity-40';
+    'flex-1 min-w-0 flex justify-center items-center min-h-11 px-3 rounded-md border border-zinc-800 bg-zinc-900 text-sm text-zinc-300 active:bg-zinc-800 disabled:opacity-40';
 
   return (
     <div ref={rootRef} className="flex flex-col gap-4 scroll-mt-4">
@@ -109,11 +130,11 @@ export default function MobileVerseView({ verses, book, bookName, chapter, chapt
         <button
           type="button"
           onClick={goPrev}
-          disabled={isFirst && !hasPrevChapter}
+          disabled={isFirst && !prevChapter}
           className={navButton}
-          aria-label={isFirst ? 'Previous chapter' : 'Previous verse'}
+          aria-label={isFirst && prevChapter ? 'Previous chapter' : 'Previous verse'}
         >
-          ‹ {isFirst && hasPrevChapter ? `Ch. ${chapter - 1}` : 'Prev'}
+          <span className="truncate">‹ {isFirst && prevChapter ? chapterLabel(prevChapter) : 'Prev'}</span>
         </button>
 
         <select
@@ -132,11 +153,11 @@ export default function MobileVerseView({ verses, book, bookName, chapter, chapt
         <button
           type="button"
           onClick={goNext}
-          disabled={isLast && !hasNextChapter}
+          disabled={isLast && !nextChapter}
           className={navButton}
-          aria-label={isLast ? 'Next chapter' : 'Next verse'}
+          aria-label={isLast && nextChapter ? 'Next chapter' : 'Next verse'}
         >
-          {isLast && hasNextChapter ? `Ch. ${chapter + 1}` : 'Next'} ›
+          <span className="truncate">{isLast && nextChapter ? chapterLabel(nextChapter) : 'Next'} ›</span>
         </button>
       </div>
 

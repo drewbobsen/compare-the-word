@@ -68,3 +68,45 @@ function findTranslation(code: string, translations: TranslationInfo[]): string 
   const wanted = code.toLowerCase();
   return translations.find((t) => t.code.toLowerCase() === wanted)?.code;
 }
+
+/** A chapter of a book, e.g. John 3. */
+export interface ChapterRef {
+  book: string;
+  chapter: number;
+}
+
+/** A neighbouring chapter with its display name, e.g. "Acts 1". */
+export interface ChapterLink extends ChapterRef {
+  label: string;
+}
+
+/**
+ * The chapters before and after `book` `chapter` in reading order, crossing
+ * into the neighbouring book at either end. `books` must be in Bible order.
+ * Null before the first chapter of the first book and after the last.
+ */
+export function adjacentChapters(
+  books: BookInfo[],
+  book: string,
+  chapter: number,
+): { prev: ChapterRef | null; next: ChapterRef | null } {
+  const i = books.findIndex((b) => b.book === book);
+  if (i === -1) return { prev: null, next: null };
+
+  let prev: ChapterRef | null = null;
+  if (chapter > 1) prev = { book, chapter: chapter - 1 };
+  else if (i > 0) prev = { book: books[i - 1].book, chapter: books[i - 1].chapter_count };
+
+  let next: ChapterRef | null = null;
+  if (chapter < books[i].chapter_count) next = { book, chapter: chapter + 1 };
+  else if (i < books.length - 1) next = { book: books[i + 1].book, chapter: 1 };
+
+  return { prev, next };
+}
+
+/** The page URL for a chapter; `verse` may be a number or "last". */
+export function chapterHref(ref: ChapterRef, t1: string, t2: string, verse?: string): string {
+  const params = new URLSearchParams({ book: ref.book, chapter: String(ref.chapter), t1, t2 });
+  if (verse) params.set('verse', verse);
+  return `/?${params.toString()}`;
+}
