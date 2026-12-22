@@ -19,8 +19,13 @@ services:
   frontend:
     build:
       target: base
+    # To open the dev site from a phone on the same network, start with
+    #   FRONTEND_HOST=0.0.0.0 ALLOWED_DEV_ORIGINS=<laptop LAN IP> docker compose up -d
+    # Only the frontend is exposed; the API and database stay on 127.0.0.1.
     ports:
-      - "127.0.0.1:3000:3000"
+      - "${FRONTEND_HOST:-127.0.0.1}:3000:3000"
+    environment:
+      ALLOWED_DEV_ORIGINS: ${ALLOWED_DEV_ORIGINS:-}
     volumes:
       - ./frontend:/app
       - /app/node_modules

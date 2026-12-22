@@ -14,6 +14,9 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  // Dev server only: hosts other than localhost allowed to use hot reload,
+  // e.g. the laptop's LAN IP when testing from a phone (comma-separated).
+  allowedDevOrigins: process.env.ALLOWED_DEV_ORIGINS?.split(',').map((h) => h.trim()).filter(Boolean),
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
