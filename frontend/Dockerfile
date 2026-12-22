@@ -23,6 +23,10 @@ FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f5
 WORKDIR /app
 ENV NODE_ENV=production
 
+# Apply Alpine's security updates: the Node base image is only rebuilt every
+# few weeks, and the release scan fails on fixable vulnerabilities (#30).
+RUN apk upgrade --no-cache
+
 # The server runs with plain `node`, so remove the package managers that come
 # with the base image. They're never used here, and npm's bundled
 # dependencies (e.g. tar) fail the Trivy scan whenever they lag behind (#30).
