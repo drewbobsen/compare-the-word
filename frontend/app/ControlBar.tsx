@@ -1,6 +1,18 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import type { BookInfo, Comparison, TranslationInfo } from './comparison';
+
+interface Props {
+  books: BookInfo[];
+  translations: TranslationInfo[];
+  currentBook: string;
+  currentChapter: number;
+  currentT1: string;
+  currentT2: string;
+  chapterCount: number;
+  bookMap: Record<string, string>;
+}
 
 export default function ControlBar({ 
   books, 
@@ -11,12 +23,12 @@ export default function ControlBar({
   currentT2, 
   chapterCount, 
   bookMap 
-}: any) {
+}: Props) {
   const router = useRouter();
   const chapters = Array.from({ length: chapterCount }, (_, i) => i + 1);
 
   // This function updates the URL parameters when a dropdown changes
-  const updateParams = (updates: any) => {
+  const updateParams = (updates: Partial<Comparison>) => {
     const params = new URLSearchParams();
     params.set('book', updates.book ?? currentBook);
     params.set('chapter', (updates.chapter ?? currentChapter).toString());
@@ -39,7 +51,7 @@ export default function ControlBar({
           onChange={(e) => updateParams({ t1: e.target.value })}
           className="order-3 lg:order-1 border border-zinc-800 rounded-md p-2 bg-zinc-900 text-zinc-200 font-medium text-sm lg:text-base outline-none focus:border-zinc-600"
         >
-          {translations.map((t: any) => (
+          {translations.map((t) => (
             <option key={`t1-${t.code}`} value={t.code}>{t.name}</option>
           ))}
         </select>
@@ -50,7 +62,7 @@ export default function ControlBar({
           onChange={(e) => updateParams({ book: e.target.value, chapter: 1 })}
           className="order-1 lg:order-2 border border-zinc-800 rounded-md p-2 bg-zinc-900 text-zinc-200 font-medium text-sm lg:text-base outline-none focus:border-zinc-600"
         >
-          {books.map((b: any) => (
+          {books.map((b) => (
             <option key={b.book} value={b.book}>{bookMap[b.book] || b.book}</option>
           ))}
         </select>
@@ -72,7 +84,7 @@ export default function ControlBar({
           onChange={(e) => updateParams({ t2: e.target.value })}
           className="order-4 lg:order-4 border border-zinc-800 rounded-md p-2 bg-zinc-900 text-zinc-200 font-medium text-sm lg:text-base outline-none focus:border-zinc-600"
         >
-          {translations.map((t: any) => (
+          {translations.map((t) => (
             <option key={`t2-${t.code}`} value={t.code}>{t.name}</option>
           ))}
         </select>
