@@ -51,7 +51,7 @@ export const config = {
   matcher: [
     {
       // Pages only: not the API, Next.js's static files, or metadata files.
-      source: '/((?!api|_next/static|_next/image|favicon.ico|icon.svg|robots.txt|sitemap.xml).*)',
+      source: '/((?!api|_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png|icon-.*\.png|manifest.webmanifest|robots.txt|sitemap.xml).*)',
       // Prefetches return data, not HTML, so they need no policy.
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
