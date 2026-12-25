@@ -15,7 +15,7 @@ RUN cargo build --release
 # STAGE 2: The Production Runtime
 # ==========================================
 # We switch to a microscopic Debian image that ONLY runs the binary
-FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runner
+FROM debian:trixie-20261218-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runner
 WORKDIR /app
 
 # Apply Debian's security updates (the base image is only rebuilt every few
