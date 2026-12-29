@@ -62,8 +62,9 @@ pub struct DiffToken {
 #[derive(Serialize)]
 pub struct VerseDiffResponse {
     pub verse: i32,
-    pub text_1: Vec<DiffToken>,
-    pub text_2: Vec<DiffToken>,
+    /// One entry per requested translation, in request order; the first is the
+    /// base the others are compared with. Empty where a translation omits the verse.
+    pub texts: Vec<Vec<DiffToken>>,
 }
 
 #[derive(Clone)]
@@ -78,15 +79,31 @@ struct AppState {
 struct CompareQuery {
     book: String,
     chapter: i32,
+    /// The base translation: every other one is diffed against it.
     pub t1: String,
     pub t2: String,
+    // Optional third and fourth columns (#34).
+    pub t3: Option<String>,
+    pub t4: Option<String>,
 }
 
-#[derive(Serialize, FromRow)]
-pub struct VerseResponse {
-    pub verse: i32,
-    pub text_1: Option<String>,
-    pub text_2: Option<String>,
+impl CompareQuery {
+    /// The requested translations in column order, base first. Empty optional
+    /// ones are skipped.
+    fn translations(&self) -> Vec<&str> {
+        let extra = [&self.t3, &self.t4].into_iter().flatten().filter(|t| !t.is_empty());
+        [&self.t1, &self.t2].into_iter().chain(extra).map(String::as_str).collect()
+    }
+}
+
+/// One verse as read from the database, with a text per requested translation.
+#[derive(FromRow)]
+struct VerseRow {
+    verse: i32,
+    text_1: Option<String>,
+    text_2: Option<String>,
+    text_3: Option<String>,
+    text_4: Option<String>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -243,6 +260,39 @@ fn diff_words(text_1: &str, text_2: &str) -> (Vec<DiffToken>, Vec<DiffToken>) {
     (text_1_tokens, text_2_tokens)
 }
 
+/// Diffs every text after the first against the first, the base. A base word is
+/// marked when it differs from at least one other text. Texts that omit the
+/// verse (empty) are left out of that, or they would mark the whole base and
+/// hide the real differences; if all the others omit it, the base is all marked.
+fn diff_against_base(texts: &[&str]) -> Vec<Vec<DiffToken>> {
+    let Some((&base, others)) = texts.split_first() else {
+        return Vec::new();
+    };
+    let all_omitted = others.iter().all(|t| t.is_empty());
+
+    let mut base_tokens: Vec<DiffToken> = Vec::new();
+    let mut result = vec![Vec::new()];
+
+    for &other in others {
+        let (base_side, other_side) = diff_words(base, other);
+        result.push(other_side);
+
+        if base_tokens.is_empty() {
+            base_tokens = base_side.iter().map(|t| DiffToken { has_diff: false, ..t.clone() }).collect();
+        }
+        if !other.is_empty() || all_omitted {
+            // The base is split into the same words whatever it's compared with,
+            // so the marks line up token by token.
+            for (token, compared) in base_tokens.iter_mut().zip(&base_side) {
+                token.has_diff |= compared.has_diff;
+            }
+        }
+    }
+
+    result[0] = base_tokens;
+    result
+}
+
 /// Logs the real error server-side and returns a generic 500, so database and
 /// internal details are never exposed to clients.
 fn internal_error(context: &str, e: impl std::fmt::Display) -> (StatusCode, &'static str) {
@@ -337,9 +387,10 @@ async fn compare_verses(
     Query(query_params): Query<CompareQuery>,
 ) -> impl IntoResponse {
     // Generate a unique key based on the query parameters
+    let translations = query_params.translations();
     let cache_key = format!(
-        "{}:{}:{}:{}", 
-        query_params.book, query_params.chapter, query_params.t1, query_params.t2
+        "{}:{}:{}",
+        query_params.book, query_params.chapter, translations.join(":")
     );
 
     // CHECK CACHE: If the JSON string exists, serve it immediately
@@ -355,22 +406,27 @@ async fn compare_verses(
     println!("Cache MISS: {} - Querying Database...", cache_key);
 
     // DATABASE QUERY
-    let query_result = sqlx::query_as::<_, VerseResponse>(
+    let query_result = sqlx::query_as::<_, VerseRow>(
         r#"
         SELECT 
             verse,
             MAX(CASE WHEN translation_code = $3 THEN text END) AS text_1,
-            MAX(CASE WHEN translation_code = $4 THEN text END) AS text_2
+            MAX(CASE WHEN translation_code = $4 THEN text END) AS text_2,
+            MAX(CASE WHEN translation_code = $5 THEN text END) AS text_3,
+            MAX(CASE WHEN translation_code = $6 THEN text END) AS text_4
         FROM verses
-        WHERE book = $1 AND chapter = $2 AND translation_code IN ($3, $4)
+        WHERE book = $1 AND chapter = $2 AND translation_code IN ($3, $4, $5, $6)
         GROUP BY verse
         ORDER BY verse ASC;
         "#
     )
     .bind(&query_params.book)
     .bind(query_params.chapter)
-    .bind(&query_params.t1)
-    .bind(&query_params.t2)
+    .bind(translations[0])
+    .bind(translations[1])
+    // NULL when not requested, which matches no translation.
+    .bind(translations.get(2).copied())
+    .bind(translations.get(3).copied())
     .fetch_all(&state.db) // Note: using state.db now
     .await;
 
@@ -382,16 +438,16 @@ async fn compare_verses(
 
     let mut diffed_verses = Vec::new();
 
-    for v in verses{
-        let t1_raw = v.text_1.as_deref().unwrap_or("");
-        let t2_raw = v.text_2.as_deref().unwrap_or("");
-
-        let (text_1_tokens, text_2_tokens) = diff_words(t1_raw, t2_raw);
+    for v in verses {
+        let columns = [&v.text_1, &v.text_2, &v.text_3, &v.text_4];
+        let texts: Vec<&str> = columns[..translations.len()]
+            .iter()
+            .map(|text| text.as_deref().unwrap_or(""))
+            .collect();
 
         diffed_verses.push(VerseDiffResponse {
             verse: v.verse,
-            text_1: text_1_tokens,
-            text_2: text_2_tokens,
+            texts: diff_against_base(&texts),
         });
     }
 
@@ -546,6 +602,63 @@ mod tests {
     fn identical_verses_have_no_differences() {
         let (t1, t2) = diff_words("Jesus wept.", "Jesus wept.");
         assert!(changed(&t1).is_empty() && changed(&t2).is_empty());
+    }
+
+    #[test]
+    fn two_texts_diff_the_same_as_a_plain_word_diff() {
+        let (a, b) = ("And God said", "Then God spoke");
+        let texts = diff_against_base(&[a, b]);
+        let (t1, t2) = diff_words(a, b);
+        assert_eq!(texts.len(), 2);
+        assert_eq!(changed(&texts[0]), changed(&t1));
+        assert_eq!(changed(&texts[1]), changed(&t2));
+    }
+
+    #[test]
+    fn each_text_is_diffed_against_the_base() {
+        let all = ["And God said", "Then God said", "Then God spoke"];
+        let texts = diff_against_base(&all);
+        // The base collects the differences from every other text.
+        assert_eq!(changed(&texts[0]), vec!["And", "said"]);
+        assert_eq!(changed(&texts[1]), vec!["Then"]);
+        assert_eq!(changed(&texts[2]), vec!["Then", "spoke"]);
+        for (tokens, original) in texts.iter().zip(all) {
+            assert_eq!(joined(tokens), original);
+        }
+    }
+
+    #[test]
+    fn an_omitted_verse_does_not_mark_the_whole_base() {
+        for all in [["Jesus wept.", "", "Jesus cried."], ["Jesus wept.", "Jesus cried.", ""]] {
+            let texts = diff_against_base(&all);
+            assert_eq!(changed(&texts[0]), vec!["wept."]);
+            assert_eq!(joined(&texts[0]), "Jesus wept.");
+        }
+        // Nothing else has the verse: all of it differs.
+        assert_eq!(changed(&diff_against_base(&["Jesus wept.", "", ""])[0]), vec!["Jesus", "wept."]);
+    }
+
+    #[test]
+    fn an_omitted_base_marks_the_other_texts() {
+        let texts = diff_against_base(&["", "Jesus wept.", "Jesus cried."]);
+        assert!(texts[0].is_empty());
+        assert_eq!(changed(&texts[1]), vec!["Jesus", "wept."]);
+        assert_eq!(changed(&texts[2]), vec!["Jesus", "cried."]);
+    }
+
+    #[test]
+    fn optional_translations_keep_their_order_and_skip_empty_ones() {
+        let query = |t3: Option<&str>, t4: Option<&str>| CompareQuery {
+            book: "Gen".into(),
+            chapter: 1,
+            t1: "kjv".into(),
+            t2: "web".into(),
+            t3: t3.map(Into::into),
+            t4: t4.map(Into::into),
+        };
+        assert_eq!(query(None, None).translations(), vec!["kjv", "web"]);
+        assert_eq!(query(Some("asv"), Some("ylt")).translations(), vec!["kjv", "web", "asv", "ylt"]);
+        assert_eq!(query(Some(""), Some("ylt")).translations(), vec!["kjv", "web", "ylt"]);
     }
 
     /// Serves `app` on a random local port and returns the raw response to `GET path`.

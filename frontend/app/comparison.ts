@@ -10,12 +10,19 @@ export interface TranslationInfo {
   name: string;
 }
 
-/** A book, chapter and pair of translations known to exist. */
+/** Fewest and most translations shown at once. */
+export const MIN_TRANSLATIONS = 2;
+export const MAX_TRANSLATIONS = 4;
+
+/** A book, chapter and translations known to exist. */
 export interface Comparison {
   book: string;
   chapter: number;
-  t1: string;
-  t2: string;
+  /**
+   * Translation codes in column order, MIN_TRANSLATIONS to MAX_TRANSLATIONS of
+   * them. The first is the base the others are compared with.
+   */
+  translations: string[];
 }
 
 export type SearchParams = { [key: string]: string | string[] | undefined };
@@ -34,9 +41,7 @@ export function resolveComparison(
 ): Comparison | null {
   const bookParam = single(params.book);
   const chapterParam = single(params.chapter);
-  const t1Param = single(params.t1);
-  const t2Param = single(params.t2);
-  if (bookParam === null || chapterParam === null || t1Param === null || t2Param === null) return null;
+  if (bookParam === null || chapterParam === null) return null;
 
   const bookCode = bookParam ?? (books.some((b) => b.book === DEFAULT_BOOK) ? DEFAULT_BOOK : books[0]?.book);
   const book = books.find((b) => b.book === bookCode);
@@ -49,12 +54,19 @@ export function resolveComparison(
   }
   if (chapter > book.chapter_count) return null;
 
-  const [defaultT1, defaultT2] = defaultTranslations(translations.map((t) => t.code));
-  const t1 = t1Param === undefined ? defaultT1 : findTranslation(t1Param, translations);
-  const t2 = t2Param === undefined ? defaultT2 : findTranslation(t2Param, translations);
-  if (!t1 || !t2) return null;
+  // t1 and t2 have defaults; t3 and t4 are only shown when asked for.
+  const defaults = defaultTranslations(translations.map((t) => t.code));
+  const codes: string[] = [];
+  for (let i = 0; i < MAX_TRANSLATIONS; i++) {
+    const param = single(params[`t${i + 1}`]);
+    if (param === null) return null;
+    if (param === undefined && i >= MIN_TRANSLATIONS) continue;
+    const code = param === undefined ? defaults[i] : findTranslation(param, translations);
+    if (!code) return null;
+    codes.push(code);
+  }
 
-  return { book: book.book, chapter, t1, t2 };
+  return { book: book.book, chapter, translations: codes };
 }
 
 /** A parameter's single value: undefined when absent or empty, null when repeated. */
@@ -105,8 +117,14 @@ export function adjacentChapters(
 }
 
 /** The page URL for a chapter; `verse` may be a number or "last". */
-export function chapterHref(ref: ChapterRef, t1: string, t2: string, verse?: string): string {
-  const params = new URLSearchParams({ book: ref.book, chapter: String(ref.chapter), t1, t2 });
+export function chapterHref(ref: ChapterRef, translations: string[], verse?: string): string {
+  const params = new URLSearchParams({ book: ref.book, chapter: String(ref.chapter) });
+  translations.forEach((code, i) => params.set(`t${i + 1}`, code));
   if (verse) params.set('verse', verse);
   return `/?${params.toString()}`;
+}
+
+/** The translations with the one at `index` moved to the front, making it the base. */
+export function withBase(translations: string[], index: number): string[] {
+  return [translations[index], ...translations.filter((_, i) => i !== index)];
 }

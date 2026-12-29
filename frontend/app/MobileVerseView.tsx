@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { VerseDiffResponse, VerseText } from './VerseText';
 import { ChapterLink, chapterHref } from './comparison';
+import TranslationHeading from './TranslationHeading';
 import { WIDE_SCREEN_QUERY, arrowDirection } from './arrowKeys';
 
 // A horizontal drag this long (px), and mostly sideways, counts as a swipe.
@@ -17,18 +18,17 @@ interface Props {
   /** The chapters before and after this one, possibly in another book. */
   prevChapter: ChapterLink | null;
   nextChapter: ChapterLink | null;
-  t1: string;
-  t2: string;
+  translations: string[];
 }
 
 /**
- * Small-screen comparison: one verse at a time, the two translations stacked.
+ * Small-screen comparison: one verse at a time, the translations stacked.
  * Move with the buttons, by swiping or with ← / →; at either end of the
  * chapter they go on to the next or previous chapter, crossing into the
  * neighbouring book. The verse shown is kept in `?verse=`, so a
  * refresh or a shared link opens on it.
  */
-export default function MobileVerseView({ verses, book, bookName, chapter, prevChapter, nextChapter, t1, t2 }: Props) {
+export default function MobileVerseView({ verses, book, bookName, chapter, prevChapter, nextChapter, translations }: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const verseParam = searchParams.get('verse');
@@ -75,12 +75,12 @@ export default function MobileVerseView({ verses, book, bookName, chapter, prevC
 
   const goPrev = () => {
     if (!isFirst) showVerse(index - 1);
-    else if (prevChapter) router.push(chapterHref(prevChapter, t1, t2, 'last'));
+    else if (prevChapter) router.push(chapterHref(prevChapter, translations, 'last'));
   };
 
   const goNext = () => {
     if (!isLast) showVerse(index + 1);
-    else if (nextChapter) router.push(chapterHref(nextChapter, t1, t2));
+    else if (nextChapter) router.push(chapterHref(nextChapter, translations));
   };
 
   // ← / → step through verses while this view is the one showing. The latest
@@ -161,7 +161,7 @@ export default function MobileVerseView({ verses, book, bookName, chapter, prevC
         </button>
       </div>
 
-      {/* The verse in both translations. pan-y leaves vertical scrolling to the
+      {/* The verse in every translation. pan-y leaves vertical scrolling to the
           browser and hands horizontal drags to the swipe handler. */}
       <div
         className="group flex flex-col gap-3 touch-pan-y"
@@ -170,17 +170,14 @@ export default function MobileVerseView({ verses, book, bookName, chapter, prevC
         onTouchCancel={() => (touchStart.current = null)}
         aria-live="polite"
       >
-        {[
-          { code: t1, tokens: current.text_1 },
-          { code: t2, tokens: current.text_2 },
-        ].map(({ code, tokens }, i) => (
+        {translations.map((_, i) => (
           <section key={i} className="p-4 rounded-lg border border-zinc-800/70 bg-zinc-900/40">
-            <h2 className="mb-2 flex justify-between text-xs font-mono text-zinc-500 select-none">
-              <span>{code.toUpperCase()}</span>
+            <h2 className="mb-2 flex justify-between gap-2 text-xs font-mono text-zinc-500 select-none">
+              <TranslationHeading book={book} chapter={chapter} translations={translations} index={i} />
               <span>{current.verse}</span>
             </h2>
             <p className="text-lg leading-relaxed">
-              <VerseText tokens={tokens} />
+              <VerseText tokens={current.texts[i]} />
             </p>
           </section>
         ))}

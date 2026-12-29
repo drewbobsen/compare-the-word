@@ -9,8 +9,7 @@ import { WIDE_SCREEN_QUERY, arrowDirection } from './arrowKeys';
 interface Props {
   prev: ChapterLink | null;
   next: ChapterLink | null;
-  t1: string;
-  t2: string;
+  translations: string[];
   /** Where it sits: "top" above the verses, "bottom" after them. */
   position: 'top' | 'bottom';
 }
@@ -21,10 +20,10 @@ interface Props {
  * one key press moves one chapter. On small screens the verse view handles
  * the arrow keys instead.
  */
-export default function ChapterNav({ prev, next, t1, t2, position }: Props) {
+export default function ChapterNav({ prev, next, translations, position }: Props) {
   const router = useRouter();
-  const prevHref = prev && chapterHref(prev, t1, t2);
-  const nextHref = next && chapterHref(next, t1, t2);
+  const prevHref = prev && chapterHref(prev, translations);
+  const nextHref = next && chapterHref(next, translations);
 
   const handlesKeys = position === 'bottom';
 

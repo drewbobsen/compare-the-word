@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { chapterHref } from './comparison';
 
 // A piece of a search snippet; `matched` pieces are the words that hit the query.
 export interface HighlightSegment {
@@ -17,7 +18,9 @@ export interface SearchResult {
   highlight: HighlightSegment[];
 }
 
-export default function SearchOverlay({ translation, t2 }: { translation: string; t2: string }) {
+/** Search button and dialog. Searches the base (first) translation; results keep all of them. */
+export default function SearchOverlay({ translations }: { translations: string[] }) {
+  const translation = translations[0];
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -27,17 +30,10 @@ export default function SearchOverlay({ translation, t2 }: { translation: string
   const [hasSearched, setHasSearched] = useState(false);
 
   const goToResult = (result: SearchResult) => {
-    const params = new URLSearchParams();
-    params.set('book', result.book);
-    params.set('chapter', result.chapter.toString());
-    params.set('t1', translation);
-    params.set('t2', t2);
-    params.set('verse', result.verse.toString());
-
     setIsOpen(false);
     setQuery('');
     setResults([]);
-    router.push(`/?${params.toString()}`);
+    router.push(chapterHref(result, translations, String(result.verse)));
   };
 
   const handleSearch = async (e: React.FormEvent) => {

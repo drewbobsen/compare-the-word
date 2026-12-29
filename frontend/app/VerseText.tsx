@@ -7,8 +7,8 @@ export interface DiffToken {
 
 export interface VerseDiffResponse {
   verse: number;
-  text_1: DiffToken[];
-  text_2: DiffToken[];
+  /** One per translation shown, in column order; the first is the base. */
+  texts: DiffToken[][];
 }
 
 /** A verse's diff tokens; differing words are underlined and light up together on hover. */
